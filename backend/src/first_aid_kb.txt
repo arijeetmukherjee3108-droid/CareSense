@@ -1,0 +1,20 @@
+# First Aid and Medical Knowledge Base
+
+## Burns
+For minor burns (first-degree): Cool the burn by running cool (not cold) water over it for 10 to 15 minutes. Do not apply ice. Apply aloe vera lotion or a specialized burn ointment. Cover with a sterile gauze bandage. Do not pop any blisters.
+For severe burns (third-degree): Call emergency services immediately. Do not remove burned clothing. Do not immerse large severe burns in cold water.
+
+## Splinters
+To remove a splinter: Wash your hands and the affected area with soap and water. Clean a pair of tweezers with rubbing alcohol. Use the tweezers to gently pull the splinter out in the same direction it entered the skin. If it's deep, you may need to use a sterilized needle to slightly break the skin over the splinter first. Wash the area again and apply an antibiotic ointment and a bandage.
+
+## Cuts and Scrapes
+For minor cuts: Wash your hands. Stop the bleeding by applying gentle pressure with a clean cloth. Clean the wound with water (avoid soap directly in the wound). Apply a thin layer of antibiotic ointment (like Neosporin) and cover with a bandage. Change the bandage daily.
+
+## Medicines
+- Paracetamol (Acetaminophen): Used to treat mild to moderate pain and reduce fever. Normal adult dose is 500mg to 1000mg every 4-6 hours. Do not exceed 4000mg in 24 hours to avoid liver damage.
+- Amoxicillin: An antibiotic used to treat bacterial infections. Must be taken exactly as prescribed by a doctor, usually for 5-7 days.
+- Ibuprofen: A nonsteroidal anti-inflammatory drug (NSAID) used for pain, fever, and inflammation. Normal adult dose is 200mg to 400mg every 4-6 hours. Take with food to avoid stomach upset.
+- Cetirizine: An antihistamine used to relieve allergy symptoms like watery eyes, runny nose, itching eyes/nose, and sneezing. Normal adult dose is 10mg once daily.
+
+## Choking
+For a choking adult: Perform the Heimlich maneuver (abdominal thrusts). Stand behind the person, wrap your arms around their waist, make a fist just above their navel, grab your fist with your other hand, and give quick, upward thrusts.

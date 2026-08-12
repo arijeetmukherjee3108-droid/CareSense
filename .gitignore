@@ -1,0 +1,33 @@
+# Ignore Python environment and cache
+backend/venv/
+backend/__pycache__/
+backend/*.pyc
+backend/.pytest_cache/
+
+# Ignore API Keys / Secrets
+backend/.env
+backend/.env.*
+
+# Ignore temporary ML artifacts
+backend/temp_uploaded.jpg
+
+# Ignore Flutter build and IDE files
+frontend/build/
+frontend/.dart_tool/
+frontend/.flutter-plugins
+frontend/.flutter-plugins-dependencies
+frontend/.pub-cache/
+frontend/.pub/
+frontend/ios/Pods/
+frontend/.idea/
+frontend/*.iml
+frontend/macos/Flutter/ephemeral/
+frontend/windows/flutter/ephemeral/
+frontend/linux/flutter/ephemeral/
+
+# Ignore Personal / Interview Notes
+decision_log.txt
+scratch/
+# Ignore ML Datasets and Models
+backend/data/
+backend/outputs/ 

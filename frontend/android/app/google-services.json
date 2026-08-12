@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "288622022967",
+    "project_id": "caresense-5f5f0",
+    "storage_bucket": "caresense-5f5f0.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:288622022967:android:d933a7130b97d39ee38ab2",
+        "android_client_info": {
+          "package_name": "com.example.caresense"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "288622022967-b2ccrm3ckgqcekq9purm7a1lf86d0pud.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.caresense",
+            "certificate_hash": "41f455274e836e524b957a110b90ea0d556f423f"
+          }
+        },
+        {
+          "client_id": "288622022967-itp8lv35tfg1c8girk0i29olpn137nte.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBIE6dRoKYnJgtKRVx0m8vY-sSe6kPonUw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "288622022967-itp8lv35tfg1c8girk0i29olpn137nte.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

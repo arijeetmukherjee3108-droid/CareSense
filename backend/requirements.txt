@@ -1,0 +1,12 @@
+pandas
+matplotlib
+seaborn
+scikit-learn
+Pillow
+tensorflow
+fastapi
+uvicorn
+python-multipart
+pytesseract
+opencv-python-headless
+requests

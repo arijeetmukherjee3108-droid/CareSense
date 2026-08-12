@@ -1,0 +1,343 @@
+import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:frontend/services/history_service.dart';
+import 'package:frontend/screens/history_screen.dart';
+import 'package:frontend/screens/prescription_history_screen.dart';
+import 'package:frontend/screens/medical_reports_screen.dart';
+import 'package:frontend/screens/profile_edit_screen.dart';
+import 'package:frontend/core/api_constants.dart';
+import 'package:frontend/main.dart';
+import 'login_screen.dart';
+
+class ProfileScreen extends StatefulWidget {
+  const ProfileScreen({super.key});
+
+  @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<ProfileScreen> {
+  int _totalScreenings = 0;
+  bool _isDarkMode = true;
+  String _phoneNumber = '8269006900';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfileData();
+  }
+
+  Future<void> _loadProfileData() async {
+    final history = await HistoryService.getHistory();
+    final prefs = await SharedPreferences.getInstance();
+    if (mounted) {
+      setState(() {
+        _totalScreenings = history.length;
+        _phoneNumber = prefs.getString('user_phone') ?? '8269006900';
+        _isDarkMode = themeNotifier.value == ThemeMode.dark;
+      });
+    }
+  }
+
+  Future<void> _logout(BuildContext context) async {
+    await GoogleSignIn().signOut();
+    await FirebaseAuth.instance.signOut();
+    
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('is_logged_in', false);
+    await prefs.setBool('is_onboarded', false);
+    await prefs.remove('user_phone');
+    await prefs.remove('user_prior_disease');
+    await prefs.remove('user_medical_reports');
+
+    if (!context.mounted) return;
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(builder: (context) => const LoginScreen()),
+      (route) => false,
+    );
+  }
+
+  void _showDeveloperDialog() {
+    final TextEditingController controller = TextEditingController(text: ApiConstants.baseUrl);
+    showDialog(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: const Text('Developer Settings'),
+          content: TextField(
+            controller: controller,
+            decoration: const InputDecoration(
+              labelText: 'API Base URL (Pinggy/Ngrok)',
+              hintText: 'https://...',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                await ApiConstants.updateBaseUrl(controller.text.trim());
+                if (context.mounted) {
+                  Navigator.pop(context);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('API URL updated successfully!')),
+                  );
+                }
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    final cardColor = isDark ? const Color(0xFF1E2633) : Colors.white;
+    final textColor = isDark ? Colors.white : Colors.black87;
+    final subTextColor = isDark ? Colors.grey[400] : Colors.grey[600];
+
+    return Scaffold(
+      backgroundColor: theme.scaffoldBackgroundColor,
+      appBar: AppBar(
+        title: const Text('My Profile', style: TextStyle(fontWeight: FontWeight.bold)),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => ProfileEditScreen(
+                    onSaved: _loadProfileData,
+                  ),
+                ),
+              );
+            },
+            tooltip: 'Edit Profile',
+          ),
+        ],
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+        child: Column(
+          children: [
+            // Profile Header
+            GestureDetector(
+              onLongPress: _showDeveloperDialog,
+              child: CircleAvatar(
+                radius: 50,
+                backgroundColor: theme.primaryColor.withOpacity(0.1),
+                backgroundImage: user?.photoURL != null ? NetworkImage(user!.photoURL!) : null,
+                child: user?.photoURL == null ? Icon(Icons.person, size: 50, color: theme.primaryColor) : null,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              user?.displayName ?? 'Arijeet Mukherjee',
+              style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: textColor),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              user?.email ?? 'arijeet.mukherjee3108@gmail.com',
+              style: TextStyle(fontSize: 14, color: subTextColor),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _phoneNumber,
+              style: TextStyle(fontSize: 14, color: subTextColor),
+            ),
+            const SizedBox(height: 32),
+
+            // Total Screenings Card
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              decoration: BoxDecoration(
+                color: cardColor,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.white12),
+              ),
+              child: Column(
+                children: [
+                  Text(
+                    '$_totalScreenings',
+                    style: const TextStyle(
+                      fontSize: 28, 
+                      fontWeight: FontWeight.bold, 
+                      color: Color(0xFF8B5CF6),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Total Screenings',
+                    style: TextStyle(fontSize: 14, color: subTextColor),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // Settings List
+            Container(
+              decoration: BoxDecoration(
+                color: cardColor,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.white12),
+              ),
+              child: SwitchListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                secondary: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF8B5CF6).withOpacity(0.1),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.dark_mode, color: Color(0xFF8B5CF6), size: 20),
+                ),
+                title: Text('Dark Mode', style: TextStyle(color: textColor, fontWeight: FontWeight.bold)),
+                subtitle: Text('Switch to a darker theme', style: TextStyle(color: subTextColor, fontSize: 12)),
+                value: _isDarkMode,
+                activeColor: const Color(0xFF8B5CF6),
+                onChanged: (bool value) {
+                  setState(() {
+                    _isDarkMode = value;
+                  });
+                  themeNotifier.value = value ? ThemeMode.dark : ThemeMode.light;
+                },
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // Screening History
+            _buildActionCard(
+              icon: Icons.history,
+              color: const Color(0xFF8B5CF6),
+              title: 'Screening History',
+              subtitle: 'View your past skin assessments',
+              textColor: textColor,
+              subTextColor: subTextColor,
+              cardColor: cardColor,
+              onTap: () async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (context) => const HistoryScreen()),
+                );
+                _loadProfileData();
+              },
+            ),
+            const SizedBox(height: 16),
+
+            // Prescription History
+            _buildActionCard(
+              icon: Icons.receipt_long,
+              color: const Color(0xFF8B5CF6),
+              title: 'Prescription History',
+              subtitle: 'View your uploaded medications',
+              textColor: textColor,
+              subTextColor: subTextColor,
+              cardColor: cardColor,
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (context) => const PrescriptionHistoryScreen()),
+                );
+              },
+            ),
+            const SizedBox(height: 16),
+
+            // Medical History
+            _buildActionCard(
+              icon: Icons.medical_services_outlined,
+              color: const Color(0xFF8B5CF6),
+              title: 'Medical History',
+              subtitle: 'View your past medical records',
+              textColor: textColor,
+              subTextColor: subTextColor,
+              cardColor: cardColor,
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (context) => const MedicalReportsScreen()),
+                );
+              },
+            ),
+            const SizedBox(height: 32),
+
+            // Sign Out Button
+            SizedBox(
+              width: double.infinity,
+              height: 56,
+              child: ElevatedButton(
+                onPressed: () => _logout(context),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.redAccent.withOpacity(0.1),
+                  foregroundColor: Colors.redAccent,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+                child: const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.logout),
+                    SizedBox(width: 8),
+                    Text('Sign Out', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 32),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActionCard({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String subtitle,
+    required Color textColor,
+    required Color? subTextColor,
+    required Color cardColor,
+    required VoidCallback onTap,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: cardColor,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white12),
+      ),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+        leading: Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: color.withOpacity(0.1),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(icon, color: color, size: 20),
+        ),
+        title: Text(title, style: TextStyle(color: textColor, fontWeight: FontWeight.bold)),
+        subtitle: Text(subtitle, style: TextStyle(color: subTextColor, fontSize: 12)),
+        trailing: Icon(Icons.chevron_right, color: subTextColor),
+        onTap: onTap,
+      ),
+    );
+  }
+}
