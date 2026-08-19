@@ -74,3 +74,7 @@ ssh -p 443 -R0:127.0.0.1:8000 a.pinggy.io
 
 ---
 *Developed for App & ML Wing*
+
+## AI Assistance Disclosure
+
+Large Language Models (LLMs) were utilized during the development of CareSense to accelerate prototyping and research. Specifically, AI tools provided assistance in understanding Flutter/Dart UI patterns, debugging Python and FastAPI backend integrations, and exploring approaches for the Machine Learning pipeline (including EfficientNetB0 fine-tuning, OCR parsing logic, and the RAG implementation). AI assistance was also used to refine code snippets and optimize data flow between the cross-platform frontend and the backend. All generated suggestions were thoroughly reviewed, adapted to fit the project architecture, integrated, and tested by the developer to ensure reliability and safety.
