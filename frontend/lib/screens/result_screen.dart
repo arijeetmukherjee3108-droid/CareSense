@@ -96,6 +96,33 @@ class ResultScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 16),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF2D2210),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.amber[700]!.withValues(alpha: 0.6)),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.science_outlined, size: 18, color: Colors.amber[400]),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Experimental — Trained on HAM10000 dermoscopic images, not validated for standard phone photos. For educational use only.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.amber[200],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               const SizedBox(height: 10),
               
               Container(

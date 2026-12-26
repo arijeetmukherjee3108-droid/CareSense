@@ -48,36 +48,83 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen> {
     await NotificationService().scheduleMedicationReminders(_allMeds);
   }
 
-  List<Map<String, dynamic>> _getMedsForDay(DateTime day) {
-    List<Map<String, dynamic>> activeMeds = [];
-    
-    // Create day ignoring time for accurate comparison
+  Map<String, List<Map<String, dynamic>>> _categorizeMedsForDay(DateTime day) {
+    final List<Map<String, dynamic>> dailyMeds = [];
+    final List<Map<String, dynamic>> sosMeds = [];
+    final List<Map<String, dynamic>> flaggedMeds = [];
+
     final compareDay = DateTime(day.year, day.month, day.day);
 
     for (int i = 0; i < _allMeds.length; i++) {
-      var med = _allMeds[i];
-      final startDateStr = med['start_date'];
-      if (startDateStr == null) continue;
-      
-      final startDate = DateTime.parse(startDateStr);
-      final compareStart = DateTime(startDate.year, startDate.month, startDate.day);
-      
-      final duration = med['duration_days'] ?? 0;
+      final raw = _allMeds[i];
+      if (raw is! Map) continue;
+      final med = NotificationService.normalizeMedication(raw);
+      final String scheduleType = (med['schedule_type'] ?? 'needs_review').toString();
+
+      if (scheduleType == 'as_needed') {
+        sosMeds.add({'index': i, ...med});
+        continue;
+      }
+
+      if (scheduleType != 'daily') {
+        flaggedMeds.add({'index': i, ...med});
+        continue;
+      }
+
+      final startDateStr = med['start_date']?.toString();
+      if (startDateStr == null || startDateStr.isEmpty) continue;
+
+      final parsedStart = DateTime.tryParse(startDateStr);
+      if (parsedStart == null) continue;
+      final localStart = parsedStart.toLocal();
+      final compareStart = DateTime(localStart.year, localStart.month, localStart.day);
+
+      final int? duration = med['duration_days'] is int
+          ? med['duration_days'] as int
+          : NotificationService.parseNullableDurationDays(med['duration_days']);
       final daysDiff = compareDay.difference(compareStart).inDays;
-      
-      // If duration is 0, we assume it's an ongoing medication (or just valid for a long time)
-      // If duration > 0, it should only show if daysDiff is between 0 and duration-1
-      if (daysDiff >= 0 && (duration == 0 || daysDiff < duration)) {
-        activeMeds.add({
-          'index': i,
-          'name': med['name'] ?? 'Unknown',
-          'dosage': med['dosage'] ?? '',
-          'frequency': med['frequency'] ?? '',
-          'time': med['time'] ?? '',
-        });
+
+      if (daysDiff >= 0 && (duration == null || daysDiff < duration)) {
+        dailyMeds.add({'index': i, ...med});
       }
     }
-    return activeMeds;
+
+    return {
+      'daily': dailyMeds,
+      'as_needed': sosMeds,
+      'flagged': flaggedMeds,
+    };
+  }
+
+  String _formatSlotDoses(Map<String, dynamic> med) {
+    final slotDoses = med['slot_doses'];
+    if (slotDoses is Map && slotDoses.isNotEmpty) {
+      final parts = <String>[];
+      for (final slot in NotificationService.validSlots) {
+        if (slotDoses.containsKey(slot)) {
+          parts.add('${NotificationService.formatSlotLabel(slot)}: ${slotDoses[slot]}');
+        }
+      }
+      if (parts.isNotEmpty) return parts.join(' • ');
+    }
+    return (med['frequency'] ?? 'Daily').toString();
+  }
+
+  String _formatSlotTimes(Map<String, dynamic> med) {
+    final slotDoses = med['slot_doses'];
+    final slotTimes = med['slot_times'];
+    if (slotDoses is Map && slotDoses.isNotEmpty) {
+      final times = <String>[];
+      for (final slot in NotificationService.validSlots) {
+        if (slotDoses.containsKey(slot)) {
+          final t = (slotTimes is Map ? slotTimes[slot]?.toString() : null) ??
+              NotificationService.defaultSlotTimes[slot]!;
+          times.add(t);
+        }
+      }
+      if (times.isNotEmpty) return times.join(', ');
+    }
+    return (med['time'] ?? '').toString();
   }
 
   bool _hasActiveMedications() {
@@ -246,8 +293,12 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen> {
                 // Medications List
                 Expanded(
                   child: Builder(builder: (context) {
-                    final dayMeds = _getMedsForDay(_selectedDay);
-                    if (dayMeds.isEmpty) {
+                    final categorized = _categorizeMedsForDay(_selectedDay);
+                    final dayMeds = categorized['daily'] ?? [];
+                    final sosMeds = categorized['as_needed'] ?? [];
+                    final flaggedMeds = categorized['flagged'] ?? [];
+
+                    if (dayMeds.isEmpty && sosMeds.isEmpty && flaggedMeds.isEmpty) {
                       return Center(
                         child: Text(
                           'No medications for this day.',
@@ -255,89 +306,176 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen> {
                         ),
                       );
                     }
-                    return ListView.builder(
-                      padding: const EdgeInsets.all(16.0),
-                      itemCount: dayMeds.length,
-                      itemBuilder: (context, index) {
-                        final med = dayMeds[index];
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 12),
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: cardColor,
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: Row(
-                            children: [
-                              // Icon Container
-                              Container(
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(
-                                  color: primaryTeal.withOpacity(0.15),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Icon(
-                                  Icons.medication,
-                                  color: primaryTeal,
-                                  size: 24,
-                                ),
+
+                    Widget buildMedCard(
+                      Map<String, dynamic> med, {
+                      required IconData icon,
+                      required Color accent,
+                      required String subtitle,
+                      required String trailingText,
+                    }) {
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: cardColor,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: accent.withValues(alpha: 0.15),
+                                shape: BoxShape.circle,
                               ),
-                              const SizedBox(width: 16),
-                              
-                              // Med Details
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      med['name'],
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      '${med['dosage']} • ${med['frequency']}',
-                                      style: TextStyle(
-                                        color: Colors.grey[400],
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              
-                              // Times and Delete Icon
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
+                              child: Icon(icon, color: accent, size: 24),
+                            ),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    med['time'],
+                                    (med['name'] ?? 'Unknown').toString(),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    subtitle,
                                     style: TextStyle(
-                                      color: primaryTeal,
-                                      fontWeight: FontWeight.w600,
+                                      color: Colors.grey[400],
                                       fontSize: 13,
                                     ),
                                   ),
-                                  const SizedBox(width: 12),
-                                  IconButton(
-                                    icon: Icon(
-                                      Icons.delete_outline,
-                                      color: Colors.red[400],
-                                      size: 24,
-                                    ),
-                                    onPressed: () => _deleteMedication(med['index']),
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(),
-                                  ),
                                 ],
                               ),
-                            ],
+                            ),
+                            const SizedBox(width: 8),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (trailingText.isNotEmpty)
+                                  Text(
+                                    trailingText,
+                                    style: TextStyle(
+                                      color: accent,
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                const SizedBox(height: 4),
+                                IconButton(
+                                  icon: Icon(
+                                    Icons.delete_outline,
+                                    color: Colors.red[400],
+                                    size: 22,
+                                  ),
+                                  onPressed: () => _deleteMedication(med['index'] as int),
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      );
+                    }
+
+                    return ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+                      children: [
+                        if (dayMeds.isNotEmpty) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Text(
+                              'Scheduled Today',
+                              style: TextStyle(
+                                color: textColor,
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
                           ),
-                        );
-                      },
+                          ...dayMeds.map((med) {
+                            final dosageStr = (med['dosage'] ?? '').toString();
+                            final dosesStr = _formatSlotDoses(med);
+                            final subtitle = dosageStr.isNotEmpty
+                                ? '$dosageStr • $dosesStr'
+                                : dosesStr;
+                            return buildMedCard(
+                              med,
+                              icon: Icons.medication,
+                              accent: primaryTeal,
+                              subtitle: subtitle,
+                              trailingText: _formatSlotTimes(med),
+                            );
+                          }),
+                        ],
+                        if (sosMeds.isNotEmpty) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8, bottom: 10),
+                            child: Text(
+                              'As Needed (SOS — No Auto Reminders)',
+                              style: TextStyle(
+                                color: textColor,
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          ...sosMeds.map((med) {
+                            final dosageStr = (med['dosage'] ?? '').toString();
+                            final meal = NotificationService.formatMealTiming(
+                              (med['meal_timing'] ?? 'any').toString(),
+                            );
+                            final subtitle = [
+                              if (dosageStr.isNotEmpty) dosageStr,
+                              'SOS / PRN',
+                              if (meal.isNotEmpty) meal,
+                            ].join(' • ');
+                            return buildMedCard(
+                              med,
+                              icon: Icons.healing_outlined,
+                              accent: Colors.amber[600]!,
+                              subtitle: subtitle,
+                              trailingText: 'Manual only',
+                            );
+                          }),
+                        ],
+                        if (flaggedMeds.isNotEmpty) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8, bottom: 10),
+                            child: Text(
+                              'Needs Manual Review (No Auto Reminders)',
+                              style: TextStyle(
+                                color: Colors.amber[700],
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          ...flaggedMeds.map((med) {
+                            final dosageStr = (med['dosage'] ?? '').toString();
+                            final note = (med['warning_note'] ?? med['schedule_type'] ?? 'Needs review').toString();
+                            final subtitle = dosageStr.isNotEmpty
+                                ? '$dosageStr • $note'
+                                : note;
+                            return buildMedCard(
+                              med,
+                              icon: Icons.warning_amber_rounded,
+                              accent: Colors.orange[500]!,
+                              subtitle: subtitle,
+                              trailingText: 'No alarms',
+                            );
+                          }),
+                        ],
+                      ],
                     );
                   }),
                 ),

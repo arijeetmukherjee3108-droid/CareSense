@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/core/api_constants.dart';
+import 'package:frontend/services/notification_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -165,13 +166,13 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen> {
 
       for (final raw in decoded) {
         if (raw is! Map) continue;
-        final med = Map<String, dynamic>.from(raw);
-        final int duration = med['duration_days'] is int
+        final med = NotificationService.normalizeMedication(raw);
+        final int? duration = med['duration_days'] is int
             ? med['duration_days'] as int
-            : int.tryParse('${med['duration_days']}') ?? 0;
+            : NotificationService.parseNullableDurationDays(med['duration_days']);
 
         final String? startStr = med['start_date']?.toString();
-        if (duration > 0 && startStr != null && startStr.isNotEmpty) {
+        if (duration != null && duration > 0 && startStr != null && startStr.isNotEmpty) {
           final parsed = DateTime.tryParse(startStr);
           if (parsed != null) {
             final localStart = parsed.toLocal();

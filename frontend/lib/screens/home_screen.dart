@@ -476,56 +476,6 @@ class _HomeDashboardState extends State<_HomeDashboard> {
               
               const SizedBox(height: 32),
               
-              GestureDetector(
-                onTap: _openGoogleMaps,
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(20),
-                  decoration: BoxDecoration(
-                    color: cardColor2, 
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: isDark ? const Color(0xFF126E68) : const Color(0xFFDBEAFE),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(Icons.location_on_rounded, color: isDark ? const Color(0xFF27C7B8) : const Color(0xFF3B82F6)),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Find Nearby Clinics',
-                              style: TextStyle(
-                                color: textColor,
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Locate dermatologists near you',
-                              style: TextStyle(
-                                color: subTextColor,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Icon(Icons.arrow_forward_ios_rounded, color: subTextColor, size: 16),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 32),
-              
               Text(
                 'Health Tip of the Day',
                 style: TextStyle(

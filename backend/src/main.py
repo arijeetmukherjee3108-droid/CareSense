@@ -14,6 +14,7 @@ import pandas as pd
 import os
 from src.gradcam import make_gradcam_heatmap, apply_gradcam, encode_image_to_base64
 from src.rag import detect_red_flags, rag_engine
+from src.schemas import DEFAULT_SLOT_TIMES, MedicationRecord
 import pytesseract
 import re
 
@@ -250,7 +251,11 @@ async def predict_lesion(
         raise HTTPException(status_code=500, detail=str(e))
 
 _DOSAGE_PATTERN = re.compile(
-    r'([A-Za-z][A-Za-z0-9\-]*(?:\s+[A-Za-z0-9]+)?)\s+(\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu|tabs?|caps?))\b',
+    r'^(?:tab\.?|cap\.?|syr\.?|inj\.?)?\s*([A-Za-z][A-Za-z0-9\-]*(?:\s+[A-Za-z0-9]+)?)\s+(\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu|tabs?|caps?))\b',
+    re.IGNORECASE,
+)
+_PREFIX_NO_DOSAGE_PATTERN = re.compile(
+    r'^(?:tab\.?|cap\.?|syr\.?|inj\.?)\s+([A-Za-z][A-Za-z0-9\-]*(?:\s+[A-Za-z0-9]+)?)',
     re.IGNORECASE,
 )
 _DURATION_DAYS_PATTERN = re.compile(
@@ -261,62 +266,140 @@ _DURATION_WEEKS_PATTERN = re.compile(
     r'(?:for|x)?\s*(\d+)\s*weeks?\b',
     re.IGNORECASE,
 )
-_TRIPLET_PATTERN = re.compile(r'\b([01])\s*[-/]\s*([01])\s*[-/]\s*([01])\b')
+
+# Fraction/decimal token such as "1/2", "1/4", "0.5", "1", "2", "0"
+_DOSE_TOK = r'(?:\d+/\d+|\d+(?:\.\d+)?)'
+_FOUR_SLOT_PATTERN = re.compile(
+    rf'(?<![\w/])({_DOSE_TOK})\s*-\s*({_DOSE_TOK})\s*-\s*({_DOSE_TOK})\s*-\s*({_DOSE_TOK})(?![\w/])'
+)
+_THREE_SLOT_PATTERN = re.compile(
+    rf'(?<![\w/])({_DOSE_TOK})\s*-\s*({_DOSE_TOK})\s*-\s*({_DOSE_TOK})(?![\w/])'
+)
+_UNSUPPORTED_CADENCE_PATTERN = re.compile(
+    r'\b(once\s+(?:a\s+)?weekly?|every\s+week|weekly|twice\s+(?:a\s+)?week|'
+    r'alternate\s+days?|every\s+other\s+day|every\s+48\s*(?:hours?|hrs?)|q48h)\b',
+    re.IGNORECASE,
+)
+_AS_NEEDED_PATTERN = re.compile(
+    r'\b(sos|prn|as\s+needed|when\s+required|if\s+needed|as\s+required)\b',
+    re.IGNORECASE,
+)
 
 
-def _build_schedules_from_frequency(freq_text: str):
-    lower_freq = freq_text.lower()
-
-    if re.search(r'\b(before|ac)\b', lower_freq):
-        instruction_morning = "Before breakfast"
-        instruction_lunch = "Before lunch"
-        instruction_evening = "Before dinner"
+def _normalize_dose_amount(raw: str) -> Optional[str]:
+    raw = raw.strip()
+    if '/' in raw:
+        parts = raw.split('/')
+        if len(parts) == 2:
+            try:
+                num = float(parts[0])
+                den = float(parts[1])
+                if den == 0:
+                    return None
+                val = num / den
+            except ValueError:
+                return None
+        else:
+            return None
     else:
-        instruction_morning = "After breakfast"
-        instruction_lunch = "After lunch"
-        instruction_evening = "After dinner"
+        try:
+            val = float(raw)
+        except ValueError:
+            return None
 
-    morning_slot = {"time": "09:00 AM", "hour": 9, "minute": 0, "instruction": instruction_morning}
-    lunch_slot = {"time": "02:00 PM", "hour": 14, "minute": 0, "instruction": instruction_lunch}
-    evening_slot = {"time": "08:00 PM", "hour": 20, "minute": 0, "instruction": instruction_evening}
+    if val <= 0:
+        return None
+    if val.is_integer():
+        return str(int(val))
+    return f"{val:g}"
 
-    # Check Indian shorthand triplets like 1-0-1, 1-1-1, 0-0-1
-    triplet_match = _TRIPLET_PATTERN.search(freq_text)
-    if triplet_match:
-        m, a, n = triplet_match.groups()
-        schedules = []
-        if m == '1':
-            schedules.append(morning_slot)
-        if a == '1':
-            schedules.append(lunch_slot)
-        if n == '1':
-            schedules.append(evening_slot)
-        if schedules:
-            return schedules
 
-    if re.search(r'\b(qid|four times)\b', lower_freq):
-        return [
-            {"time": "08:00 AM", "hour": 8, "minute": 0, "instruction": "Morning"},
-            {"time": "12:00 PM", "hour": 12, "minute": 0, "instruction": "Midday"},
-            {"time": "04:00 PM", "hour": 16, "minute": 0, "instruction": "Afternoon"},
-            {"time": "08:00 PM", "hour": 20, "minute": 0, "instruction": "Night"},
-        ]
-    if re.search(r'\b(tds|tid|three times|thrice)\b', lower_freq):
-        return [morning_slot, lunch_slot, evening_slot]
-    if re.search(r'\b(bd|bid|twice|two times)\b', lower_freq):
-        return [morning_slot, evening_slot]
-    if re.search(r'\b(hs|qhs|bedtime|evening|night)\b', lower_freq):
-        return [evening_slot]
-    if re.search(r'\b(afternoon|lunch|noon)\b', lower_freq):
-        return [lunch_slot]
-    if re.search(r'\b(od|qd|once|morning)\b', lower_freq):
-        return [morning_slot]
+def _parse_meal_timing(text: str) -> str:
+    lower = text.lower()
+    if re.search(r'\b(before\s+(?:meal|food|breakfast|lunch|dinner)|before|ac)\b', lower):
+        return "before_meal"
+    if re.search(r'\b(with\s+(?:meal|food))\b', lower):
+        return "with_meal"
+    if re.search(r'\b(after\s+(?:meal|food|breakfast|lunch|dinner)|after|pc)\b', lower):
+        return "after_meal"
+    return "any"
 
-    return [morning_slot]
+
+def _parse_schedule(freq_text: str):
+    """
+    Returns (schedule_type, slot_doses, frequency_raw, warning_note).
+    NEVER defaults unreadable, SOS/PRN, or unsupported cadences to morning.
+    """
+    cleaned = freq_text.strip()
+    lower = cleaned.lower()
+
+    # 1. Unsupported cadences (weekly, alternate-day, every 48 hours)
+    unsup_match = _UNSUPPORTED_CADENCE_PATTERN.search(cleaned)
+    if unsup_match:
+        return (
+            "unsupported_cadence",
+            {},
+            unsup_match.group(0).strip(),
+            f"Unsupported cadence ('{unsup_match.group(0).strip()}'). "
+            "Automatic reminders are disabled—please review and configure manually.",
+        )
+
+    # 2. As needed (SOS / PRN)
+    sos_match = _AS_NEEDED_PATTERN.search(cleaned)
+    if sos_match:
+        return ("as_needed", {}, sos_match.group(0).strip(), None)
+
+    # 3. 4-slot numeric shorthand (e.g., 1-1-1-1, 0.5-0-0.5-1)
+    four_match = _FOUR_SLOT_PATTERN.search(cleaned)
+    if four_match:
+        slot_names = ("morning", "afternoon", "evening", "night")
+        slot_doses = {}
+        for slot_name, tok in zip(slot_names, four_match.groups()):
+            amt = _normalize_dose_amount(tok)
+            if amt is not None:
+                slot_doses[slot_name] = amt
+        if slot_doses:
+            return ("daily", slot_doses, four_match.group(0).strip(), None)
+
+    # 4. 3-slot numeric shorthand (e.g., 1-0-1, 1/2-0-1, 0.5-0-1)
+    three_match = _THREE_SLOT_PATTERN.search(cleaned)
+    if three_match:
+        slot_names = ("morning", "afternoon", "night")
+        slot_doses = {}
+        for slot_name, tok in zip(slot_names, three_match.groups()):
+            amt = _normalize_dose_amount(tok)
+            if amt is not None:
+                slot_doses[slot_name] = amt
+        if slot_doses:
+            return ("daily", slot_doses, three_match.group(0).strip(), None)
+
+    # 5. Word abbreviations (strict word boundaries)
+    abbrev_patterns = [
+        (r'\b(qid|four\s+times(?:\s+a\s+day)?)\b', {"morning": "1", "afternoon": "1", "evening": "1", "night": "1"}),
+        (r'\b(tds|tid|three\s+times(?:\s+a\s+day)?|thrice(?:\s+a\s+day)?)\b', {"morning": "1", "afternoon": "1", "night": "1"}),
+        (r'\b(bd|bid|twice(?:\s+a\s+day)?|two\s+times(?:\s+a\s+day)?)\b', {"morning": "1", "night": "1"}),
+        (r'\b(hs|qhs|bedtime|at\s+night|night)\b', {"night": "1"}),
+        (r'\b(evening)\b', {"evening": "1"}),
+        (r'\b(afternoon|lunch|noon)\b', {"afternoon": "1"}),
+        (r'\b(od|qd|once\s+(?:daily|a\s+day)|morning)\b', {"morning": "1"}),
+    ]
+    for pattern, doses in abbrev_patterns:
+        m = re.search(pattern, lower)
+        if m:
+            raw_token = cleaned[m.start():m.end()].strip()
+            return ("daily", dict(doses), raw_token, None)
+
+    # 6. Unreadable / missing frequency -> needs_review (0 slots, NEVER morning)
+    return (
+        "needs_review",
+        {},
+        cleaned if cleaned else None,
+        "Frequency could not be confidently recognized. Please select schedule slots or mark as SOS before saving.",
+    )
 
 
 def parse_prescription_text(text: str):
-    """Parse OCR text into structured medication entries without fabricating mock data."""
+    """Parse OCR text into locked MedicationRecord dicts without fabricating defaults."""
     if not text or not text.strip():
         return []
 
@@ -326,42 +409,73 @@ def parse_prescription_text(text: str):
         if not line:
             continue
 
+        dosage: Optional[str] = None
         match = _DOSAGE_PATTERN.search(line)
-        if not match:
-            continue
+        if match:
+            name = re.sub(r'\s+', ' ', match.group(1)).strip()
+            dosage = re.sub(r'\s+', ' ', match.group(2)).strip()
+            rest = line[match.end():]
+        else:
+            prefix_match = _PREFIX_NO_DOSAGE_PATTERN.search(line)
+            if not prefix_match:
+                continue
+            name = re.sub(r'\s+', ' ', prefix_match.group(1)).strip()
+            rest = line[prefix_match.end():]
 
-        name = re.sub(r'\s+', ' ', match.group(1)).strip()
-        dosage = re.sub(r'\s+', ' ', match.group(2)).strip()
-
-        duration_days = 0
+        duration_days: Optional[int] = None
         duration_span = None
-        days_match = _DURATION_DAYS_PATTERN.search(line)
+        days_match = _DURATION_DAYS_PATTERN.search(rest)
         if days_match:
             duration_days = int(days_match.group(1) or days_match.group(2))
             duration_span = days_match.group(0)
         else:
-            weeks_match = _DURATION_WEEKS_PATTERN.search(line)
+            weeks_match = _DURATION_WEEKS_PATTERN.search(rest)
             if weeks_match:
                 duration_days = int(weeks_match.group(1)) * 7
                 duration_span = weeks_match.group(0)
 
-        freq_time = line[match.end():]
+        freq_text = rest
         if duration_span:
-            freq_time = freq_time.replace(duration_span, "")
-        freq_time = re.sub(r'^[\s,\-–:]+|[\s,\-–:]+$', '', freq_time).strip()
+            freq_text = freq_text.replace(duration_span, "")
+        freq_text = re.sub(r'^[\s,\-–:]+|[\s,\-–:]+$', '', freq_text).strip()
 
-        schedules = _build_schedules_from_frequency(freq_time)
+        meal_timing = _parse_meal_timing(freq_text)
+        # Strip meal-timing words before frequency matching so they don't pollute frequency_raw
+        freq_clean = re.sub(
+            r'\b(before|after|with)\s+(?:meal|food|breakfast|lunch|dinner)\b|\b(ac|pc)\b',
+            '',
+            freq_text,
+            flags=re.IGNORECASE,
+        )
+        freq_clean = re.sub(r'\s+', ' ', re.sub(r'^[\s,\-–:]+|[\s,\-–:]+$', '', freq_clean)).strip()
 
-        medicines.append({
-            "name": name.title(),
-            "dosage": dosage,
-            "frequency": freq_time if freq_time else "Once daily",
-            "time": ", ".join([s["time"] for s in schedules]),
-            "schedules": schedules,
-            "reminderEnabled": True,
-            "duration_days": duration_days,
-            "purpose": "Extracted via OCR — please verify",
-        })
+        schedule_type, slot_doses, frequency_raw, warning_note = _parse_schedule(freq_clean)
+
+        if schedule_type == "as_needed":
+            duration_days = None
+
+        unclear_fields = []
+        if dosage is None:
+            unclear_fields.append("dosage")
+        if schedule_type in ("needs_review", "unsupported_cadence"):
+            unclear_fields.append("schedule")
+        if schedule_type != "as_needed" and duration_days is None:
+            unclear_fields.append("duration_days")
+
+        record = MedicationRecord(
+            name=name.title(),
+            dosage=dosage,
+            frequency_raw=frequency_raw,
+            schedule_type=schedule_type,
+            slot_doses=slot_doses,
+            slot_times=dict(DEFAULT_SLOT_TIMES),
+            meal_timing=meal_timing,
+            duration_days=duration_days,
+            start_date=None,
+            unclear_fields=unclear_fields,
+            warning_note=warning_note,
+        )
+        medicines.append(record.model_dump())
 
     return medicines
 

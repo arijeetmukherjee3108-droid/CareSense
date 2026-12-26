@@ -5,7 +5,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:frontend/services/history_service.dart';
 import 'package:frontend/screens/history_screen.dart';
 import 'package:frontend/screens/prescription_history_screen.dart';
-import 'package:frontend/screens/medical_reports_screen.dart';
 import 'package:frontend/screens/profile_edit_screen.dart';
 import 'package:frontend/core/api_constants.dart';
 import 'package:frontend/main.dart';
@@ -253,24 +252,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 Navigator.push(
                   context,
                   MaterialPageRoute(builder: (context) => const PrescriptionHistoryScreen()),
-                );
-              },
-            ),
-            const SizedBox(height: 16),
-
-            // Medical History
-            _buildActionCard(
-              icon: Icons.medical_services_outlined,
-              color: const Color(0xFF8B5CF6),
-              title: 'Medical History',
-              subtitle: 'View your past medical records',
-              textColor: textColor,
-              subTextColor: subTextColor,
-              cardColor: cardColor,
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (context) => const MedicalReportsScreen()),
                 );
               },
             ),
