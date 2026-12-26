@@ -1,6 +1,0 @@
-VIEWED: strip_comments.py in 575b028f-79fb-4814-88c2-8d1323b9de8f
-VIEWED: backend\Dockerfile in 575b028f-79fb-4814-88c2-8d1323b9de8f
-VIEWED: frontend\lib\screens\prescription_history_screen.dart in 575b028f-79fb-4814-88c2-8d1323b9de8f
-VIEWED: frontend\lib\screens\prescription_history_screen.dart in 575b028f-79fb-4814-88c2-8d1323b9de8f
-VIEWED: frontend\lib\screens\home_screen.dart in 575b028f-79fb-4814-88c2-8d1323b9de8f
-VIEWED: frontend\lib\screens\prescription_screen.dart in ec3994be-4ec3-4f02-991b-ead107bb3a73

@@ -74,18 +74,19 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    
     return Scaffold(
       backgroundColor: const Color(0xFF0A0F12), // Match the dark navy background
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 48.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 32.0),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.maxHeight - 64.0),
+              child: IntrinsicHeight(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
               const Spacer(),
               // Top Icon
               Center(
@@ -128,7 +129,7 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               const SizedBox(height: 48),
 
-              // Clinical Grade AI Feature Card
+              // Screening Support Feature Card
               Container(
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
@@ -155,7 +156,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Clinical Grade AI',
+                            'AI Screening Support',
                             style: TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.bold,
@@ -164,7 +165,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                           SizedBox(height: 4),
                           Text(
-                            'Over 94% accuracy in benign/malignant triage',
+                            'For informational and screening support only—not a medical diagnosis. Consult a qualified doctor.',
                             style: TextStyle(
                               color: Color(0xFF8C9AA8),
                               fontSize: 13,
@@ -263,7 +264,10 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-            ],
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
       ),

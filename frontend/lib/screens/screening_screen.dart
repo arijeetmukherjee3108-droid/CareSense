@@ -229,7 +229,32 @@ class _ScreeningScreenState extends State<ScreeningScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 48),
+            const SizedBox(height: 24),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF2A1C16) : Colors.amber[50],
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.info_outline_rounded, size: 18, color: Colors.orange[400]),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'For informational and screening support only—not a medical diagnosis. Consult a qualified doctor.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isDark ? Colors.orange[200] : Colors.orange[900],
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
             ElevatedButton(
               onPressed: _isLoading || _image == null ? null : _analyzeImage,
               style: ElevatedButton.styleFrom(

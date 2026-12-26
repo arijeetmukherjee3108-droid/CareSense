@@ -13,19 +13,99 @@ import 'package:url_launcher/url_launcher.dart';
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
+  static void Function({
+    String? prompt,
+    String? category,
+    Map<String, dynamic>? screeningContext,
+    bool attachMeds,
+  })? _activeChatOpener;
+
+  /// Opens the AI Chat tab on the active [HomeScreen] with optional context.
+  /// Returns true if handled by the mounted [HomeScreen], false otherwise.
+  static bool openChatWithContext({
+    String? prompt,
+    String? category,
+    Map<String, dynamic>? screeningContext,
+    bool attachMeds = false,
+  }) {
+    final opener = _activeChatOpener;
+    if (opener == null) return false;
+    opener(
+      prompt: prompt,
+      category: category,
+      screeningContext: screeningContext,
+      attachMeds: attachMeds,
+    );
+    return true;
+  }
+
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
   int _selectedIndex = 0;
+  int _chatRequestToken = 0;
+  int _chatRefreshToken = 0;
+  String? _chatInitialPrompt;
+  String? _chatInitialCategory;
+  Map<String, dynamic>? _chatScreeningContext;
+  bool _chatAttachMeds = false;
+
+  @override
+  void initState() {
+    super.initState();
+    HomeScreen._activeChatOpener = _openChatWithContext;
+  }
+
+  @override
+  void dispose() {
+    if (HomeScreen._activeChatOpener == _openChatWithContext) {
+      HomeScreen._activeChatOpener = null;
+    }
+    super.dispose();
+  }
+
+  void _openChatWithContext({
+    String? prompt,
+    String? category,
+    Map<String, dynamic>? screeningContext,
+    bool attachMeds = false,
+  }) {
+    setState(() {
+      _chatInitialPrompt = prompt;
+      _chatInitialCategory = category;
+      _chatScreeningContext = screeningContext != null
+          ? Map<String, dynamic>.from(screeningContext)
+          : null;
+      _chatAttachMeds = attachMeds;
+      _chatRequestToken++;
+      _chatRefreshToken++;
+      _selectedIndex = 2;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final List<Widget> pages = [
       _HomeDashboard(onProfileTap: () => setState(() => _selectedIndex = 3)),
-      const MedsCalendarScreen(),
-      const AIFirstAidScreen(),
+      MedsCalendarScreen(
+        onAskAI: ({prompt, category, attachMeds = false}) {
+          _openChatWithContext(
+            prompt: prompt,
+            category: category,
+            attachMeds: attachMeds,
+          );
+        },
+      ),
+      AIFirstAidScreen(
+        initialPrompt: _chatInitialPrompt,
+        initialCategory: _chatInitialCategory,
+        screeningContext: _chatScreeningContext,
+        attachMedsByDefault: _chatAttachMeds,
+        requestToken: _chatRequestToken,
+        refreshToken: _chatRefreshToken,
+      ),
       const ProfileScreen(),
     ];
     return Scaffold(
@@ -48,6 +128,9 @@ class _HomeScreenState extends State<HomeScreen> {
           onTap: (index) {
             setState(() {
               _selectedIndex = index;
+              if (index == 2) {
+                _chatRefreshToken++;
+              }
             });
           },
           elevation: 0,
@@ -177,7 +260,7 @@ class _HomeDashboardState extends State<_HomeDashboard> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Instant Dermatological Triage',
+                      'Preliminary Skin Screening',
                       style: TextStyle(
                         color: isDark ? Colors.white : const Color(0xFF1E3A8A),
                         fontSize: 20,
@@ -186,7 +269,7 @@ class _HomeDashboardState extends State<_HomeDashboard> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Scan skin lesions with 94.2% clinically validated AI accuracy',
+                      'For informational and screening support only—not a medical diagnosis. Consult a qualified doctor.',
                       style: TextStyle(
                         color: isDark ? Colors.grey[200] : const Color(0xFF1E3A8A).withOpacity(0.8),
                         fontSize: 14,

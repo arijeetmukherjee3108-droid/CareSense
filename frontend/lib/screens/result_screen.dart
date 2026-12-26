@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'ai_first_aid_screen.dart';
+import 'home_screen.dart';
 
 class ResultScreen extends StatelessWidget {
   final String prediction;
@@ -239,7 +241,58 @@ class ResultScreen extends StatelessWidget {
                 ),
               ],
               
-              const SizedBox(height: 48),
+              const SizedBox(height: 36),
+              SizedBox(
+                width: double.infinity,
+                height: 54,
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    final Map<String, dynamic> screeningContext = {
+                      'predicted_class': prediction,
+                      'confidence': confidence,
+                      'risk_level': riskTier,
+                    };
+                    final String prompt =
+                        'Explain what $displayName (${prediction.toUpperCase()}) means, '
+                        'how to interpret this screening result, and what questions I should ask a dermatologist.';
+
+                    final handled = HomeScreen.openChatWithContext(
+                      prompt: prompt,
+                      category: 'dermatology',
+                      screeningContext: screeningContext,
+                      attachMeds: false,
+                    );
+                    if (handled) {
+                      Navigator.of(context).popUntil((route) => route.isFirst);
+                    } else {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => AIFirstAidScreen(
+                            initialPrompt: prompt,
+                            initialCategory: 'dermatology',
+                            screeningContext: screeningContext,
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.smart_toy_rounded, size: 20),
+                  label: const Text(
+                    'Ask AI about this result',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF126E68),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    elevation: 0,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
                 height: 56,

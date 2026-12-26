@@ -115,7 +115,31 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               'We need this to personalize your medical tracking.',
               style: TextStyle(color: isDark ? Colors.grey[400] : Colors.grey[600]),
             ),
-            const SizedBox(height: 32),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF2A1C16) : Colors.amber[50],
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.info_outline_rounded, size: 18, color: Colors.orange[400]),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'For informational and screening support only—not a medical diagnosis. Consult a qualified doctor.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isDark ? Colors.orange[200] : Colors.orange[900],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
 
             Text('Phone Number', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
             const SizedBox(height: 8),

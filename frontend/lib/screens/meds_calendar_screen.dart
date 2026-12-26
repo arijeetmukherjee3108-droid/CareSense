@@ -3,10 +3,18 @@ import 'package:flutter/material.dart';
 import 'package:table_calendar/table_calendar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:frontend/services/notification_service.dart';
+import 'ai_first_aid_screen.dart';
+import 'home_screen.dart';
 import 'prescription_screen.dart';
 
 class MedsCalendarScreen extends StatefulWidget {
-  const MedsCalendarScreen({super.key});
+  final void Function({
+    String? prompt,
+    String? category,
+    bool attachMeds,
+  })? onAskAI;
+
+  const MedsCalendarScreen({super.key, this.onAskAI});
 
   @override
   State<MedsCalendarScreen> createState() => _MedsCalendarScreenState();
@@ -72,6 +80,64 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen> {
     return activeMeds;
   }
 
+  bool _hasActiveMedications() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    for (final raw in _allMeds) {
+      if (raw is! Map) continue;
+      final duration = raw['duration_days'] is int
+          ? raw['duration_days'] as int
+          : int.tryParse('${raw['duration_days']}') ?? 0;
+      final startStr = raw['start_date']?.toString();
+      if (duration > 0 && startStr != null && startStr.isNotEmpty) {
+        final parsed = DateTime.tryParse(startStr);
+        if (parsed != null) {
+          final localStart = parsed.toLocal();
+          final startDay = DateTime(localStart.year, localStart.month, localStart.day);
+          final endDay = startDay.add(Duration(days: duration - 1));
+          if (today.isAfter(endDay)) {
+            continue;
+          }
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  void _openAskAIMeds() {
+    final String? prompt = _hasActiveMedications()
+        ? 'Summarize my active medication schedule and explain when to take each medicine.'
+        : null;
+
+    if (widget.onAskAI != null) {
+      widget.onAskAI!(
+        prompt: prompt,
+        category: 'medication',
+        attachMeds: true,
+      );
+      return;
+    }
+
+    final handled = HomeScreen.openChatWithContext(
+      prompt: prompt,
+      category: 'medication',
+      attachMeds: true,
+    );
+    if (!handled) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => AIFirstAidScreen(
+            initialPrompt: prompt,
+            initialCategory: 'medication',
+            attachMedsByDefault: true,
+          ),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -102,15 +168,37 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        'Medical Calendar',
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                          color: textColor,
+                      Flexible(
+                        child: Text(
+                          'Medical Calendar',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                            color: textColor,
+                          ),
                         ),
                       ),
-                      const SizedBox(), // Removed the bell icon as requested
+                      const SizedBox(width: 8),
+                      TextButton.icon(
+                        onPressed: _openAskAIMeds,
+                        icon: Icon(Icons.smart_toy_rounded, size: 18, color: primaryTeal),
+                        label: Text(
+                          'Ask AI about my meds',
+                          style: TextStyle(
+                            color: primaryTeal,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12,
+                          ),
+                        ),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          backgroundColor: primaryTeal.withValues(alpha: 0.12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),

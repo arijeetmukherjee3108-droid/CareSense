@@ -2,6 +2,8 @@
 
 CareSense is an AI-powered health companion app designed to democratize access to basic medical screening and first-aid information. It utilizes a custom-trained Deep Learning model for skin lesion classification, an OCR pipeline for automated medication scheduling, and a Retrieval-Augmented Generation (RAG) system for localized first-aid assistance.
 
+> **Medical Disclaimer:** CareSense is for informational and screening support only—not a medical diagnosis. Always consult a qualified doctor or dermatologist for medical advice, diagnosis, or treatment.
+
 ## Architecture & Code Flow
 
 The project is split into two distinct parts: a Python-based Machine Learning backend and a Flutter mobile frontend.

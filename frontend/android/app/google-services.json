@@ -14,11 +14,11 @@
       },
       "oauth_client": [
         {
-          "client_id": "288622022967-b2ccrm3ckgqcekq9purm7a1lf86d0pud.apps.googleusercontent.com",
+          "client_id": "288622022967-iorc1hsqs63dgk25evesfevi93hkasac.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
             "package_name": "com.example.caresense",
-            "certificate_hash": "41f455274e836e524b957a110b90ea0d556f423f"
+            "certificate_hash": "c8fee2da8b98635431e2a1e43b0b7458465962ab"
           }
         },
         {
