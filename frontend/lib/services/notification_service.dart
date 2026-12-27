@@ -1,8 +1,47 @@
-import 'package:flutter/foundation.dart';
+import 'dart:convert';
+
+import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
+import 'package:frontend/services/dose_log_service.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
+
+const String actionTakenId = 'action_taken';
+const String actionSkipId = 'action_skip';
+const String actionSnoozeId = 'action_snooze';
+
+const List<AndroidNotificationAction> kDoseNotificationActions = [
+  AndroidNotificationAction(
+    actionTakenId,
+    'Taken',
+    showsUserInterface: false,
+    cancelNotification: true,
+  ),
+  AndroidNotificationAction(
+    actionSkipId,
+    'Skip',
+    showsUserInterface: false,
+    cancelNotification: true,
+  ),
+  AndroidNotificationAction(
+    actionSnoozeId,
+    'Snooze 15m',
+    showsUserInterface: false,
+    cancelNotification: true,
+  ),
+];
+
+/// Background isolate entry point for Android notification action buttons.
+@pragma('vm:entry-point')
+Future<void> notificationTapBackground(NotificationResponse response) async {
+  debugPrint(
+    '[CareSense][BG] notificationTapBackground actionId=${response.actionId} id=${response.id}',
+  );
+  WidgetsFlutterBinding.ensureInitialized();
+  await NotificationService.ensureTimezoneInitialized();
+  await NotificationService.handleNotificationAction(response);
+}
 
 class NotificationService {
   static final NotificationService _instance = NotificationService._internal();
@@ -23,10 +62,121 @@ class NotificationService {
     'night': '21:00',
   };
 
+  static bool _tzInitialized = false;
+
   final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
       FlutterLocalNotificationsPlugin();
 
   bool _initialized = false;
+
+  static Future<void> ensureTimezoneInitialized() async {
+    if (_tzInitialized) return;
+    tz.initializeTimeZones();
+    try {
+      final String timeZoneName = await FlutterTimezone.getLocalTimezone();
+      tz.setLocalLocation(tz.getLocation(timeZoneName));
+      debugPrint('Notification timezone set to: $timeZoneName');
+    } catch (e) {
+      debugPrint('Failed to detect local timezone, falling back to UTC: $e');
+      tz.setLocalLocation(tz.UTC);
+    }
+    _tzInitialized = true;
+  }
+
+  static AndroidNotificationDetails _buildDoseNotificationDetails() {
+    return const AndroidNotificationDetails(
+      'med_reminders',
+      'Medication Reminders',
+      channelDescription: 'Reminders for taking your medications',
+      importance: Importance.max,
+      priority: Priority.high,
+      actions: kDoseNotificationActions,
+    );
+  }
+
+  /// Handles `Taken`, `Skip`, and `Snooze 15m` actions in both foreground and background isolates.
+  static Future<void> handleNotificationAction(NotificationResponse response) async {
+    final actionId = response.actionId;
+    debugPrint(
+      '[CareSense][ACTION] handleNotificationAction actionId=$actionId id=${response.id} payloadLen=${response.payload?.length ?? 0}',
+    );
+    if (actionId == null || actionId.isEmpty) return;
+
+    final rawPayload = response.payload;
+    if (rawPayload == null || rawPayload.isEmpty) return;
+
+    Map<String, dynamic> payload;
+    try {
+      final decoded = jsonDecode(rawPayload);
+      if (decoded is! Map) return;
+      payload = Map<String, dynamic>.from(decoded);
+    } catch (e) {
+      debugPrint('Invalid notification payload: $e');
+      return;
+    }
+
+    final String medicationId = (payload['medication_id'] ?? '').toString();
+    final String medicationName = (payload['medication_name'] ?? 'Medicine').toString();
+    final String? dosage = payload['dosage']?.toString();
+    final String slot = (payload['slot'] ?? 'morning').toString();
+    final String doseAmount = (payload['dose_amount'] ?? '1').toString();
+    final String mealTiming = (payload['meal_timing'] ?? 'any').toString();
+    final String? scheduledForStr = payload['scheduled_for']?.toString();
+    final DateTime? scheduledFor =
+        scheduledForStr != null ? DateTime.tryParse(scheduledForStr) : null;
+
+    if (medicationId.isEmpty) return;
+
+    if (actionId == actionTakenId || actionId == actionSkipId) {
+      final status = actionId == actionTakenId ? 'taken' : 'skipped';
+      await DoseLogService.recordDoseLog(
+        medicationId: medicationId,
+        slot: validSlots.contains(slot) || slot == 'as_needed' ? slot : 'morning',
+        doseAmount: doseAmount,
+        status: status,
+        scheduledFor: scheduledFor,
+      );
+      debugPrint('Logged dose action=$status for $medicationName ($slot)');
+    } else if (actionId == actionSnoozeId) {
+      await DoseLogService.recordDoseLog(
+        medicationId: medicationId,
+        slot: validSlots.contains(slot) || slot == 'as_needed' ? slot : 'morning',
+        doseAmount: doseAmount,
+        status: 'snoozed',
+        scheduledFor: scheduledFor,
+      );
+
+      await ensureTimezoneInitialized();
+      final plugin = FlutterLocalNotificationsPlugin();
+      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      await plugin.initialize(
+        const InitializationSettings(android: androidInit),
+        onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
+      );
+
+      final tz.TZDateTime snoozeTime =
+          tz.TZDateTime.now(tz.local).add(const Duration(minutes: 15));
+      final String displayDosage =
+          (dosage != null && dosage.isNotEmpty) ? ' ($dosage)' : '';
+      final String mealLabel = formatMealTiming(mealTiming);
+      final String mealSuffix = mealLabel.isNotEmpty ? ' — $mealLabel' : '';
+      final int snoozeId =
+          deterministicId('snooze|$medicationId|$slot|${snoozeTime.millisecondsSinceEpoch}');
+
+      await plugin.zonedSchedule(
+        snoozeId,
+        'Snoozed: $medicationName$displayDosage',
+        'Take $doseAmount dose of $medicationName$displayDosage$mealSuffix',
+        snoozeTime,
+        NotificationDetails(android: _buildDoseNotificationDetails()),
+        payload: jsonEncode(payload),
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+      );
+      debugPrint('Snoozed $medicationName ($slot) until $snoozeTime');
+    }
+  }
 
   /// Normalizes both the locked v2 medication schema (`slot_doses`, `schedule_type`)
   /// and legacy `saved_medications` entries (`schedules` list) so older records
@@ -67,7 +217,6 @@ class NotificationService {
         scheduleType = 'needs_review';
       }
     } else {
-      // Legacy migration path
       final String freqText =
           (map['frequency_raw'] ?? map['frequency'] ?? '').toString().toLowerCase();
       if (freqText.contains('sos') ||
@@ -191,21 +340,17 @@ class NotificationService {
   }
 
   Future<void> init() async {
-    tz.initializeTimeZones();
-    try {
-      final String timeZoneName = await FlutterTimezone.getLocalTimezone();
-      tz.setLocalLocation(tz.getLocation(timeZoneName));
-      debugPrint('Notification timezone set to: $timeZoneName');
-    } catch (e) {
-      debugPrint('Failed to detect local timezone, falling back to UTC: $e');
-      tz.setLocalLocation(tz.UTC);
-    }
+    await ensureTimezoneInitialized();
 
     const AndroidInitializationSettings initializationSettingsAndroid =
         AndroidInitializationSettings('@mipmap/ic_launcher');
     const InitializationSettings initializationSettings =
         InitializationSettings(android: initializationSettingsAndroid);
-    await flutterLocalNotificationsPlugin.initialize(initializationSettings);
+    await flutterLocalNotificationsPlugin.initialize(
+      initializationSettings,
+      onDidReceiveNotificationResponse: handleNotificationAction,
+      onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
+    );
     _initialized = true;
 
     await requestPermissions();
@@ -299,14 +444,14 @@ class NotificationService {
       final String name = (med['name'] ?? 'Medicine').toString().trim();
       final String? dosage = med['dosage'] as String?;
       final int? duration = med['duration_days'] as int?;
-      final String mealLabel = formatMealTiming((med['meal_timing'] ?? 'any').toString());
+      final String mealTiming = (med['meal_timing'] ?? 'any').toString();
+      final String mealLabel = formatMealTiming(mealTiming);
       final Map<String, String> slotTimes =
           Map<String, String>.from(med['slot_times'] as Map);
 
       final DateTime startDay =
           _parseLocalDate((med['start_date'] ?? '').toString()) ?? today;
 
-      // Skip courses whose duration has already ended.
       final DateTime endDay;
       if (duration != null && duration > 0) {
         endDay = startDay.add(Duration(days: duration - 1));
@@ -316,7 +461,6 @@ class NotificationService {
           continue;
         }
       } else {
-        // Ongoing/unspecified duration: schedule a rolling 7-day window.
         final DateTime rollingStart = today.isAfter(startDay) ? today : startDay;
         endDay = rollingStart.add(const Duration(days: 6));
       }
@@ -356,21 +500,24 @@ class NotificationService {
           final String body =
               'Take $doseAmount dose of $name$displayDosage$mealSuffix';
 
+          final payload = jsonEncode({
+            'medication_id': medId,
+            'medication_name': name,
+            'dosage': dosage,
+            'slot': slot,
+            'dose_amount': doseAmount,
+            'meal_timing': mealTiming,
+            'scheduled_for': DoseLogService.formatIsoWithOffset(scheduledDate),
+          });
+
           try {
             await flutterLocalNotificationsPlugin.zonedSchedule(
               notificationId,
               title,
               body,
               scheduledDate,
-              const NotificationDetails(
-                android: AndroidNotificationDetails(
-                  'med_reminders',
-                  'Medication Reminders',
-                  channelDescription: 'Reminders for taking your medications',
-                  importance: Importance.max,
-                  priority: Priority.high,
-                ),
-              ),
+              NotificationDetails(android: _buildDoseNotificationDetails()),
+              payload: payload,
               androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
               uiLocalNotificationDateInterpretation:
                   UILocalNotificationDateInterpretation.absoluteTime,
@@ -384,8 +531,9 @@ class NotificationService {
     }
   }
 
-  /// Schedules a one-shot test notification [seconds] from now in the detected local timezone.
-  Future<tz.TZDateTime> scheduleTestNotification({int seconds = 10}) async {
+  /// Schedules a sample medication notification [seconds] from now WITH
+  /// Taken / Skip / Snooze 15m actions for instant on-device verification.
+  Future<tz.TZDateTime> scheduleQuickTestWithActions({int seconds = 10}) async {
     if (!_initialized) {
       await init();
     } else {
@@ -395,20 +543,23 @@ class NotificationService {
     final tz.TZDateTime scheduledDate =
         tz.TZDateTime.now(tz.local).add(Duration(seconds: seconds));
 
+    final payload = jsonEncode({
+      'medication_id': 'test-reminder-demo',
+      'medication_name': 'CareSense Demo Med',
+      'dosage': '500 mg',
+      'slot': 'morning',
+      'dose_amount': '1',
+      'meal_timing': 'after_meal',
+      'scheduled_for': DoseLogService.formatIsoWithOffset(scheduledDate),
+    });
+
     await flutterLocalNotificationsPlugin.zonedSchedule(
       999999,
-      'CareSense Test Reminder',
-      'Local notification fired at ${scheduledDate.hour.toString().padLeft(2, '0')}:${scheduledDate.minute.toString().padLeft(2, '0')}:${scheduledDate.second.toString().padLeft(2, '0')} (${tz.local.name}).',
+      'CareSense Test Reminder (500 mg)',
+      'Take 1 dose of CareSense Demo Med (500 mg) — After meal',
       scheduledDate,
-      const NotificationDetails(
-        android: AndroidNotificationDetails(
-          'med_reminders',
-          'Medication Reminders',
-          channelDescription: 'Reminders for taking your medications',
-          importance: Importance.max,
-          priority: Priority.high,
-        ),
-      ),
+      NotificationDetails(android: _buildDoseNotificationDetails()),
+      payload: payload,
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
       uiLocalNotificationDateInterpretation:
           UILocalNotificationDateInterpretation.absoluteTime,
@@ -416,6 +567,9 @@ class NotificationService {
 
     return scheduledDate;
   }
+
+  Future<tz.TZDateTime> scheduleTestNotification({int seconds = 10}) =>
+      scheduleQuickTestWithActions(seconds: seconds);
 
   DateTime? _parseLocalDate(String iso) {
     if (iso.isEmpty) return null;
