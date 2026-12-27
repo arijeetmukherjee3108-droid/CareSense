@@ -38,4 +38,7 @@ decision_log.txt
 scratch/
 # Ignore ML Datasets and Models
 backend/data/
-backend/outputs/ 
+backend/outputs/
+backend/eval/data/
+backend/eval/results/cache/
+backend/eval/results/.keras_tmp/

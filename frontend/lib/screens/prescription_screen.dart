@@ -800,7 +800,7 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Uploaded prescription images are sent to the configured CareSense server for extraction. Use test/synthetic prescriptions for demo purposes.',
+                        'Prescription images are sent to Google Gemini (Free Tier) for extraction, where Google may use or review uploaded data. Use synthetic prescriptions or crop out personal details before uploading.',
                         style: TextStyle(
                           fontSize: 12,
                           color: isDark ? Colors.grey[300] : Colors.grey[800],

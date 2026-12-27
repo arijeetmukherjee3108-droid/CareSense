@@ -15,6 +15,11 @@ import os
 from src.gradcam import make_gradcam_heatmap, apply_gradcam, encode_image_to_base64
 from src.rag import detect_red_flags, rag_engine
 from src.schemas import DEFAULT_SLOT_TIMES, MedicationRecord
+from src.services.extraction import (
+    ExtractionInputError,
+    ExtractionUpstreamError,
+    extract_medications_from_image,
+)
 import pytesseract
 import re
 
@@ -482,42 +487,32 @@ def parse_prescription_text(text: str):
 
 @app.post("/meds/extract")
 async def extract_meds_from_image(file: UploadFile = File(...)):
-    try:
-        contents = await file.read()
-        img = Image.open(io.BytesIO(contents))
-    except Exception:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid image file. Please upload a clear prescription photo.",
-        )
+    contents = await file.read()
+    mime_type = file.content_type or "image/jpeg"
 
     try:
-        text = pytesseract.image_to_string(img)
-    except pytesseract.TesseractNotFoundError:
+        medicines, model_used = extract_medications_from_image(
+            contents, mime_type=mime_type
+        )
+    except ExtractionInputError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except ExtractionUpstreamError as exc:
         raise HTTPException(
             status_code=503,
-            detail="OCR engine (Tesseract) is not installed or available on the server.",
-        )
-    except Exception as e:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Failed to read text from the prescription image: {str(e)}",
+            detail=f"Prescription extraction service is temporarily unavailable: {exc}",
         )
 
-    if not text or not text.strip():
-        raise HTTPException(
-            status_code=422,
-            detail="No readable text was found in this image. Please upload a clearer, well-lit photo.",
-        )
-
-    medicines = parse_prescription_text(text)
     if not medicines:
         raise HTTPException(
             status_code=422,
-            detail="No medications with recognizable dosages (e.g., '500 mg') were found. Please upload a clearer photo or add medications manually.",
+            detail="No medications could be extracted from this image. Please upload a clearer photo or add medications manually.",
         )
 
-    return {"medicines": medicines, "raw_text": text.strip()}
+    return {
+        "medicines": [m.model_dump() for m in medicines],
+        "model_used": model_used,
+        "pipeline": "gemini_vision",
+    }
 
 @app.get("/health")
 def health_check():
