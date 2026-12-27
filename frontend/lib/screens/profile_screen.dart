@@ -20,7 +20,7 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   int _totalScreenings = 0;
-  bool _isDarkMode = true;
+  bool _isDarkMode = false;
   String _phoneNumber = '8269006900';
   bool _isDeletingData = false;
 

@@ -2,20 +2,28 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/main.dart';
 
 void main() {
-  testWidgets('CareSenseApp renders login screen with disclaimer', (WidgetTester tester) async {
+  testWidgets('CareSenseApp launches SplashScreen and transitions to login', (
+    WidgetTester tester,
+  ) async {
     await tester.pumpWidget(
       const CareSenseApp(isLoggedIn: false, isOnboarded: false),
     );
-    await tester.pumpAndSettle();
 
-    expect(find.text('CareSense'), findsOneWidget);
+    // Splash renders first
+    await tester.pump(const Duration(milliseconds: 1200));
+    expect(find.text('Smarter daily care'), findsOneWidget);
+
+    // Finish splash duration (3.2s total) + 450ms fade transition
+    await tester.pump(const Duration(milliseconds: 2100));
+    await tester.pump(const Duration(milliseconds: 600));
+
+    expect(find.text('Welcome back'), findsOneWidget);
+    expect(find.text('Scan Prescriptions in Seconds'), findsOneWidget);
     expect(find.text('Continue with Google'), findsOneWidget);
-    expect(find.text('AI Screening Support'), findsOneWidget);
     expect(
-      find.text(
-        'For informational and screening support only—not a medical diagnosis. Consult a qualified doctor.',
-      ),
+      find.text('For informational support only — not a medical diagnosis.'),
       findsOneWidget,
     );
+    expect(tester.takeException(), isNull);
   });
 }

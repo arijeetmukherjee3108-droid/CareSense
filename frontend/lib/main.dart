@@ -1,18 +1,24 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'core/theme.dart';
-import 'screens/home_screen.dart';
-import 'screens/login_screen.dart';
-import 'screens/profile_edit_screen.dart';
+import 'screens/splash_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:frontend/services/notification_service.dart';
 import 'package:frontend/core/api_constants.dart';
 import 'package:frontend/services/sync_service.dart';
 
-final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.system);
+final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.light);
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.dark,
+      statusBarBrightness: Brightness.light,
+    ),
+  );
   await Firebase.initializeApp();
   await NotificationService().init();
   await ApiConstants.init();
@@ -43,9 +49,7 @@ class CareSenseApp extends StatelessWidget {
           darkTheme: AppTheme.darkTheme,
           themeMode: currentMode,
           debugShowCheckedModeBanner: false,
-          home: isLoggedIn 
-              ? (isOnboarded ? const HomeScreen() : ProfileEditScreen(onSaved: () {}, isFromLogin: true)) 
-              : const LoginScreen(),
+          home: SplashScreen(isOnboarded: isOnboarded),
         );
       },
     );

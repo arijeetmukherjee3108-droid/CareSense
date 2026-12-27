@@ -354,6 +354,41 @@ class SyncService {
     return resp;
   }
 
+  /// Offline-first, best-effort sync of the authenticated user's profile to `users`.
+  /// Never throws so login or app startup is never blocked by cold starts or offline mode.
+  static Future<void> syncUserProfile({String? fullNameOverride}) async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return;
+
+      final String? providerId = user.providerData.isNotEmpty
+          ? user.providerData.first.providerId
+          : null;
+      final String? fullName =
+          (fullNameOverride != null && fullNameOverride.trim().isNotEmpty)
+              ? fullNameOverride.trim()
+              : (user.displayName?.trim().isNotEmpty == true
+                  ? user.displayName!.trim()
+                  : null);
+
+      final resp = await _authorizedRequest(
+        method: 'POST',
+        url: ApiConstants.usersSyncEndpoint,
+        jsonBody: {
+          'email': user.email,
+          'full_name': fullName,
+          'auth_provider': providerId,
+          'photo_url': user.photoURL,
+        },
+      );
+      if (resp != null && resp.statusCode != 200) {
+        debugPrint('[Sync] User profile sync returned HTTP ${resp.statusCode}');
+      }
+    } catch (e) {
+      debugPrint('[Sync] User profile sync skipped (offline/error): $e');
+    }
+  }
+
   /// Offline-first, queued, non-blocking cloud sync for medications and dose logs.
   static Future<SyncResult> syncAll() => _executeWithQueue(_performSync);
 
@@ -384,6 +419,9 @@ class SyncService {
     bool hadNetworkFailure = false;
 
     try {
+      // 0. Best-effort user profile sync so signed-in users backfill into Neon automatically.
+      await syncUserProfile();
+
       final prefs = await SharedPreferences.getInstance();
       try {
         await prefs.reload();

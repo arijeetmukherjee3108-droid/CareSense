@@ -15,6 +15,18 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class UserDB(Base):
+    __tablename__ = "users"
+
+    uid: Mapped[str] = mapped_column(String(128), primary_key=True)
+    email: Mapped[Optional[str]] = mapped_column(String(255), index=True, nullable=True)
+    full_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    auth_provider: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    photo_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    last_login_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
 class MedicationDB(Base):
     __tablename__ = "medications"
 

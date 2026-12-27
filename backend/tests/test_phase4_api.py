@@ -231,6 +231,49 @@ class TestPhase4API(unittest.TestCase):
         self.assertEqual(resp.status_code, 503)
         self.assertIn("disabled", resp.json()["detail"].lower())
 
+    def test_users_sync_requires_auth(self):
+        app.dependency_overrides.pop(get_current_user, None)
+        self.assertEqual(self.client.post("/users/sync", json={}).status_code, 401)
+        self.assertEqual(self.client.get("/users/me").status_code, 401)
+
+    def test_users_sync_creates_and_updates_idempotently(self):
+        self._as_user("uid-sync-1", "ananya@example.com")
+        # Not synced yet -> 404
+        self.assertEqual(self.client.get("/users/me").status_code, 404)
+
+        r1 = self.client.post(
+            "/users/sync",
+            json={
+                "uid": "spoofed-uid-ignored",
+                "full_name": "Ananya",
+                "auth_provider": "password",
+            },
+        )
+        self.assertEqual(r1.status_code, 200)
+        p1 = r1.json()
+        self.assertEqual(p1["uid"], "uid-sync-1")
+        self.assertEqual(p1["email"], "ananya@example.com")
+        self.assertEqual(p1["full_name"], "Ananya")
+        self.assertEqual(p1["auth_provider"], "password")
+        created_at_1 = p1["created_at"]
+
+        # Second sync updates full_name & last_login_at, preserves created_at & no duplicates
+        r2 = self.client.post(
+            "/users/sync",
+            json={"full_name": "Ananya Rao", "photo_url": "https://example.com/p.png"},
+        )
+        self.assertEqual(r2.status_code, 200)
+        p2 = r2.json()
+        self.assertEqual(p2["uid"], "uid-sync-1")
+        self.assertEqual(p2["full_name"], "Ananya Rao")
+        self.assertEqual(p2["auth_provider"], "password")
+        self.assertEqual(p2["photo_url"], "https://example.com/p.png")
+        self.assertEqual(p2["created_at"], created_at_1)
+
+        me = self.client.get("/users/me")
+        self.assertEqual(me.status_code, 200)
+        self.assertEqual(me.json()["full_name"], "Ananya Rao")
+
 
 if __name__ == "__main__":
     unittest.main()
