@@ -11,3 +11,6 @@ pytesseract
 opencv-python-headless
 requests
 python-dotenv
+sqlalchemy
+psycopg[binary]
+firebase-admin

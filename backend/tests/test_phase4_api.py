@@ -1,0 +1,236 @@
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if BACKEND_DIR not in sys.path:
+    sys.path.insert(0, BACKEND_DIR)
+
+# Ensure skin model is disabled during lightweight API tests
+os.environ["ENABLE_SKIN_MODEL"] = "false"
+
+from src.auth import AuthenticatedUser, get_current_user  # noqa: E402
+from src.db import Base, get_db  # noqa: E402
+from src.main import app  # noqa: E402
+
+
+class TestPhase4API(unittest.TestCase):
+    def setUp(self):
+        self._tmpdir = tempfile.TemporaryDirectory()
+        db_path = Path(self._tmpdir.name) / "test_caresense.db"
+        self.engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"check_same_thread": False},
+            future=True,
+        )
+        self.TestingSession = sessionmaker(bind=self.engine, autoflush=False, autocommit=False)
+        Base.metadata.create_all(bind=self.engine)
+
+        def override_get_db():
+            db = self.TestingSession()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        app.dependency_overrides[get_db] = override_get_db
+        self.client = TestClient(app)
+
+    def tearDown(self):
+        app.dependency_overrides.clear()
+        self.engine.dispose()
+        self._tmpdir.cleanup()
+
+    def _as_user(self, uid: str, email: str = ""):
+        app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(uid=uid, email=email)
+
+    def test_health_endpoint_returns_expected_keys(self):
+        resp = self.client.get("/health")
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["status"], "ok")
+        self.assertIn(body["db"], ("connected", "error"))
+        self.assertIn("skin_model_enabled", body)
+        self.assertIn("auth_configured", body)
+        self.assertFalse(body["skin_model_enabled"])
+
+    def test_protected_endpoints_return_401_without_auth_header(self):
+        app.dependency_overrides.pop(get_current_user, None)
+        for method, path in (
+            ("GET", "/meds"),
+            ("POST", "/meds/sync"),
+            ("DELETE", "/meds/some-id"),
+            ("GET", "/dose-logs"),
+            ("POST", "/dose-logs/sync"),
+            ("DELETE", "/user/data"),
+        ):
+            if method == "POST":
+                resp = self.client.post(path, json=[])
+            else:
+                resp = self.client.request(method, path)
+            self.assertEqual(resp.status_code, 401, msg=f"{method} {path} should return 401")
+
+    def test_meds_and_dose_logs_sync_is_idempotent(self):
+        self._as_user("user_a", "a@example.com")
+        med_payload = [
+            {
+                "id": "med-uuid-1",
+                "name": "Paracetamol",
+                "dosage": "500 mg",
+                "schedule_type": "daily",
+                "slot_doses": {"morning": "1", "night": "1"},
+                "meal_timing": "after_meal",
+                "duration_days": 5,
+                "start_date": "2026-12-27",
+                "needs_review": False,
+            }
+        ]
+        r1 = self.client.post("/meds/sync", json=med_payload)
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r1.json()["synced_ids"], ["med-uuid-1"])
+
+        # Sync same UUID again with updated dosage
+        med_payload[0]["dosage"] = "650 mg"
+        r2 = self.client.post("/meds/sync", json=med_payload)
+        self.assertEqual(r2.status_code, 200)
+        meds = self.client.get("/meds").json()["medications"]
+        self.assertEqual(len(meds), 1)
+        self.assertEqual(meds[0]["dosage"], "650 mg")
+
+        # Dose log idempotent upsert
+        log_payload = [
+            {
+                "id": "log-uuid-1",
+                "medication_id": "med-uuid-1",
+                "scheduled_for": "2026-12-27T08:00:00+05:30",
+                "slot": "morning",
+                "dose_amount": "1",
+                "status": "skipped",
+                "logged_at": "2026-12-27T08:05:00+05:30",
+            }
+        ]
+        self.assertEqual(self.client.post("/dose-logs/sync", json=log_payload).status_code, 200)
+        log_payload[0]["status"] = "taken"
+        self.assertEqual(self.client.post("/dose-logs/sync", json=log_payload).status_code, 200)
+
+        logs = self.client.get("/dose-logs").json()["dose_logs"]
+        self.assertEqual(len(logs), 1)
+        self.assertEqual(logs[0]["status"], "taken")
+
+    def test_cross_user_isolation(self):
+        self._as_user("user_a")
+        self.client.post(
+            "/meds/sync",
+            json=[{"id": "shared-med-id", "name": "MedA", "schedule_type": "daily"}],
+        )
+        self.client.post(
+            "/dose-logs/sync",
+            json=[
+                {
+                    "id": "shared-log-id",
+                    "medication_id": "shared-med-id",
+                    "slot": "morning",
+                    "dose_amount": "1",
+                    "status": "taken",
+                    "logged_at": "2026-12-27T08:05:00+05:30",
+                }
+            ],
+        )
+
+        # Switch to user_b
+        self._as_user("user_b")
+        self.assertEqual(self.client.get("/meds").json()["medications"], [])
+        self.assertEqual(self.client.get("/dose-logs").json()["dose_logs"], [])
+
+        # Cannot overwrite user_a's UUIDs
+        self.assertEqual(
+            self.client.post(
+                "/meds/sync",
+                json=[{"id": "shared-med-id", "name": "EvilOverwrite", "schedule_type": "daily"}],
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/dose-logs/sync",
+                json=[
+                    {
+                        "id": "shared-log-id",
+                        "medication_id": "shared-med-id",
+                        "slot": "morning",
+                        "dose_amount": "9",
+                        "status": "skipped",
+                        "logged_at": "2026-12-27T09:00:00+05:30",
+                    }
+                ],
+            ).status_code,
+            403,
+        )
+        # Cannot delete user_a's medication
+        self.assertEqual(self.client.delete("/meds/shared-med-id").status_code, 404)
+
+    def test_delete_user_data_only_deletes_current_user(self):
+        self._as_user("user_a")
+        self.client.post("/meds/sync", json=[{"id": "ma", "name": "A", "schedule_type": "daily"}])
+        self.client.post(
+            "/dose-logs/sync",
+            json=[
+                {
+                    "id": "la",
+                    "medication_id": "ma",
+                    "slot": "morning",
+                    "dose_amount": "1",
+                    "status": "taken",
+                    "logged_at": "2026-12-27T08:00:00+05:30",
+                }
+            ],
+        )
+
+        self._as_user("user_b")
+        self.client.post("/meds/sync", json=[{"id": "mb", "name": "B", "schedule_type": "daily"}])
+        self.client.post(
+            "/dose-logs/sync",
+            json=[
+                {
+                    "id": "lb",
+                    "medication_id": "mb",
+                    "slot": "night",
+                    "dose_amount": "1",
+                    "status": "taken",
+                    "logged_at": "2026-12-27T21:00:00+05:30",
+                }
+            ],
+        )
+
+        # Delete user_a's data
+        self._as_user("user_a")
+        del_resp = self.client.delete("/user/data")
+        self.assertEqual(del_resp.status_code, 200)
+        self.assertEqual(del_resp.json()["deleted_medications"], 1)
+        self.assertEqual(del_resp.json()["deleted_dose_logs"], 1)
+        self.assertEqual(self.client.get("/meds").json()["medications"], [])
+        self.assertEqual(self.client.get("/dose-logs").json()["dose_logs"], [])
+
+        # Confirm user_b's data is untouched
+        self._as_user("user_b")
+        self.assertEqual(len(self.client.get("/meds").json()["medications"]), 1)
+        self.assertEqual(len(self.client.get("/dose-logs").json()["dose_logs"]), 1)
+
+    def test_skin_endpoint_returns_503_when_disabled(self):
+        resp = self.client.post(
+            "/predict",
+            files={"file": ("test.jpg", b"fake", "image/jpeg")},
+            data={"age": 30, "sex": "male", "localization": "back"},
+        )
+        self.assertEqual(resp.status_code, 503)
+        self.assertIn("disabled", resp.json()["detail"].lower())
+
+
+if __name__ == "__main__":
+    unittest.main()

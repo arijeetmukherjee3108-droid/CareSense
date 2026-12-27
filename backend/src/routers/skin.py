@@ -1,0 +1,162 @@
+"""Optional/lazy-loaded TensorFlow skin lesion screening router."""
+
+from __future__ import annotations
+
+import io
+import logging
+import os
+
+import numpy as np
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from PIL import Image
+
+logger = logging.getLogger("caresense.skin")
+router = APIRouter(tags=["skin"])
+
+LABEL_CLASSES = ["akiec", "bcc", "bkl", "df", "mel", "nv", "vasc"]
+_model = None
+_model_load_attempted = False
+
+
+def is_skin_model_enabled() -> bool:
+    raw = os.environ.get("ENABLE_SKIN_MODEL", "true").strip().lower()
+    return raw not in ("false", "0", "no", "off")
+
+
+def _get_model():
+    global _model, _model_load_attempted
+    if not is_skin_model_enabled():
+        return None
+    if _model_load_attempted:
+        return _model
+
+    _model_load_attempted = True
+    try:
+        import tensorflow as tf
+    except ImportError:
+        logger.warning("TensorFlow is not installed; skin classifier disabled.")
+        return None
+
+    base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    model_path = os.path.join(base_dir, "outputs", "model_best.keras")
+    if os.path.exists(model_path):
+        _model = tf.keras.models.load_model(model_path)
+        logger.info("Skin model loaded from %s.", model_path)
+    else:
+        logger.warning("Skin model weights not found at %s.", model_path)
+    return _model
+
+
+def _run_prediction(contents: bytes, age: float, sex: str, localization: str):
+    if not is_skin_model_enabled():
+        raise HTTPException(
+            status_code=503,
+            detail="Skin classifier is disabled on this lightweight deployment.",
+        )
+
+    try:
+        import tensorflow as tf
+        from src.gradcam import (
+            apply_gradcam,
+            encode_image_to_base64,
+            make_gradcam_heatmap,
+        )
+    except ImportError:
+        raise HTTPException(
+            status_code=503,
+            detail="Skin classifier is disabled on this lightweight deployment.",
+        )
+
+    loaded_model = _get_model()
+    if loaded_model is None:
+        raise HTTPException(status_code=503, detail="Model is not loaded.")
+
+    try:
+        img = Image.open(io.BytesIO(contents)).convert("RGB")
+        img = img.resize((224, 224))
+        img_array = tf.keras.preprocessing.image.img_to_array(img)
+        img_array = tf.expand_dims(img_array, 0)
+        img_array = tf.keras.applications.efficientnet.preprocess_input(img_array)
+
+        metadata_input = np.zeros((1, 17))
+        try:
+            metadata_input[0, 0] = (float(age) - 51.86) / 16.96
+            if sex.lower() == "female":
+                metadata_input[0, 1] = 1.0
+            elif sex.lower() == "male":
+                metadata_input[0, 2] = 1.0
+
+            locs = [
+                "abdomen", "back", "chest", "ear", "face", "foot", "genital",
+                "hand", "lower extremity", "neck", "scalp", "trunk", "unknown",
+                "upper extremity",
+            ]
+            loc_val = localization.lower()
+            if loc_val in locs:
+                idx = locs.index(loc_val)
+                if 3 + idx < 17:
+                    metadata_input[0, 3 + idx] = 1.0
+        except Exception as exc:
+            logger.warning("Metadata mapping error: %s", exc)
+
+        metadata_tensor = tf.convert_to_tensor(metadata_input, dtype=tf.float32)
+        predictions = loaded_model(
+            {"image_input": img_array, "metadata_input": metadata_tensor},
+            training=False,
+        ).numpy()
+
+        preds_sum = np.sum(predictions[0])
+        if preds_sum < 0.9 or preds_sum > 1.1:
+            e_x = np.exp(predictions[0] - np.max(predictions[0]))
+            predictions[0] = e_x / e_x.sum(axis=0)
+
+        confidence = float(np.max(predictions[0]))
+        predicted_class_idx = int(np.argmax(predictions[0]))
+        predicted_class = LABEL_CLASSES[predicted_class_idx]
+
+        temp_img_path = "temp_uploaded.jpg"
+        img.save(temp_img_path)
+        heatmap = make_gradcam_heatmap(
+            img_array, metadata_input, loaded_model, "top_activation", pred_index=predicted_class_idx
+        )
+        superimposed_img = apply_gradcam(temp_img_path, heatmap, alpha=0.5)
+        heatmap_base64 = encode_image_to_base64(superimposed_img)
+        if os.path.exists(temp_img_path):
+            os.remove(temp_img_path)
+
+        high_risk = ["mel", "bcc", "akiec"]
+        risk_tier = "High" if predicted_class in high_risk else "Low/Moderate"
+
+        return {
+            "prediction": predicted_class,
+            "confidence": round(confidence, 4),
+            "risk_tier": risk_tier,
+            "message": "Experimental screening support only — consult a dermatologist for evaluation.",
+            "heatmap_base64": heatmap_base64,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.post("/screening/predict")
+async def predict_lesion_screening(
+    file: UploadFile = File(...),
+    age: float = Form(...),
+    sex: str = Form(...),
+    localization: str = Form(...),
+):
+    contents = await file.read()
+    return _run_prediction(contents, age, sex, localization)
+
+
+@router.post("/predict")
+async def predict_lesion_alias(
+    file: UploadFile = File(...),
+    age: float = Form(...),
+    sex: str = Form(...),
+    localization: str = Form(...),
+):
+    contents = await file.read()
+    return _run_prediction(contents, age, sex, localization)

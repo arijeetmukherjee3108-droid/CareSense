@@ -1,0 +1,13 @@
+# Lightweight production requirements for Render 512 MB Free Tier
+# Intentionally excludes TensorFlow, OpenCV, and Tesseract.
+fastapi
+uvicorn
+python-multipart
+python-dotenv
+pydantic
+requests
+numpy
+Pillow
+sqlalchemy
+psycopg[binary]
+firebase-admin

@@ -15,6 +15,10 @@ backend/.pytest_cache/
 backend/.env
 backend/.env.*
 !backend/.env.example
+*firebase*adminsdk*.json
+serviceAccount*.json
+*.db
+backend/caresense_local.db
 
 # Ignore temporary ML artifacts
 backend/temp_uploaded.jpg
@@ -42,3 +46,5 @@ backend/outputs/
 backend/eval/data/
 backend/eval/results/cache/
 backend/eval/results/.keras_tmp/
+.neon
+node_modules/
