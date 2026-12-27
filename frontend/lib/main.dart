@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:frontend/services/notification_service.dart';
 import 'package:frontend/core/api_constants.dart';
+import 'package:frontend/services/sync_service.dart';
 
 final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.system);
 
@@ -18,6 +19,11 @@ void main() async {
   final prefs = await SharedPreferences.getInstance();
   final isLoggedIn = prefs.getBool('is_logged_in') ?? false;
   final isOnboarded = prefs.getBool('is_onboarded') ?? false;
+  SyncService.startAutoSync();
+  if (isLoggedIn) {
+    // Non-blocking initial cloud sync on app launch
+    SyncService.syncAll();
+  }
   runApp(CareSenseApp(isLoggedIn: isLoggedIn, isOnboarded: isOnboarded));
 }
 

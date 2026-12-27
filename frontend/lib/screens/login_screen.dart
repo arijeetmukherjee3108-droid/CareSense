@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:frontend/services/sync_service.dart';
 import 'profile_edit_screen.dart';
 import 'home_screen.dart';
 
@@ -37,6 +38,7 @@ class _LoginScreenState extends State<LoginScreen> {
       
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('is_logged_in', true);
+      SyncService.syncAll();
       
       final isOnboarded = prefs.getBool('is_onboarded') ?? false;
 

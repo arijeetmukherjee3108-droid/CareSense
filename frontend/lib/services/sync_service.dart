@@ -1,0 +1,615 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/widgets.dart';
+import 'package:frontend/core/api_constants.dart';
+import 'package:frontend/services/dose_log_service.dart';
+import 'package:frontend/services/notification_service.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+enum SyncState { idle, syncing, synced, offline }
+
+class SyncResult {
+  final bool success;
+  final int pushedMeds;
+  final int pushedLogs;
+  final int pulledMeds;
+  final int pulledLogs;
+  final String? message;
+
+  const SyncResult({
+    required this.success,
+    this.pushedMeds = 0,
+    this.pushedLogs = 0,
+    this.pulledMeds = 0,
+    this.pulledLogs = 0,
+    this.message,
+  });
+}
+
+class _SyncLifecycleObserver with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      SyncService.syncAll();
+    }
+  }
+}
+
+class SyncService {
+  static final ValueNotifier<SyncState> statusNotifier =
+      ValueNotifier<SyncState>(SyncState.idle);
+  static final ValueNotifier<int> syncCompletedTick = ValueNotifier<int>(0);
+
+  static bool _isSyncing = false;
+  static bool _syncPending = false;
+  static bool _autoSyncStarted = false;
+  static bool _wasOffline = false;
+
+  static final _SyncLifecycleObserver _lifecycleObserver =
+      _SyncLifecycleObserver();
+  static StreamSubscription<User?>? _authSub;
+  static StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
+  static Timer? _debounceTimer;
+  static Timer? _retryTimer;
+
+  static final RegExp _uuidV4Regex = RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+  );
+
+  static bool isValidUuid(String? id) =>
+      id != null && _uuidV4Regex.hasMatch(id.trim());
+
+  /// Generic queued-execution helper used by [syncAll] so overlapping triggers
+  /// never drop a pending write.
+  static Future<SyncResult> _executeWithQueue(
+    Future<SyncResult> Function() action,
+  ) async {
+    if (_isSyncing) {
+      _syncPending = true;
+      return const SyncResult(
+        success: false,
+        message: 'Sync queued behind active sync.',
+      );
+    }
+
+    _isSyncing = true;
+    SyncResult result = const SyncResult(success: false);
+    try {
+      result = await action();
+      return result;
+    } finally {
+      _isSyncing = false;
+      if (_syncPending) {
+        _syncPending = false;
+        // Run one follow-up pass immediately so queued writes are never dropped.
+        unawaited(_executeWithQueue(action));
+      }
+    }
+  }
+
+  /// Exposed for unit testing the `_isSyncing` / `_syncPending` queue contract.
+  @visibleForTesting
+  static Future<SyncResult> runQueuedForTest(
+    Future<SyncResult> Function() action,
+  ) =>
+      _executeWithQueue(action);
+
+  /// Idempotent app-wide auto-sync initializer. Call once in `main()`.
+  static void startAutoSync() {
+    if (_autoSyncStarted) return;
+    _autoSyncStarted = true;
+
+    // 1. App lifecycle listener: sync whenever the app resumes on any screen.
+    try {
+      WidgetsBinding.instance.addObserver(_lifecycleObserver);
+    } catch (e) {
+      debugPrint('[AutoSync] Could not attach lifecycle observer: $e');
+    }
+
+    // 2. Auth state listener: sync whenever a non-null Firebase user becomes active.
+    try {
+      _authSub = FirebaseAuth.instance.authStateChanges().listen((user) {
+        if (user != null) {
+          syncAll();
+        }
+      });
+    } catch (e) {
+      debugPrint('[AutoSync] Auth listener unavailable: $e');
+    }
+
+    // 3. Connectivity listener (connectivity_plus v7 emits List<ConnectivityResult>).
+    try {
+      _connectivitySub = Connectivity()
+          .onConnectivityChanged
+          .listen((List<ConnectivityResult> results) async {
+        final hasConnection =
+            results.any((r) => r != ConnectivityResult.none);
+        if (!hasConnection) {
+          _wasOffline = true;
+          if (statusNotifier.value != SyncState.syncing) {
+            statusNotifier.value = SyncState.offline;
+          }
+          return;
+        }
+
+        final shouldSync = _wasOffline ||
+            statusNotifier.value == SyncState.offline ||
+            await _hasUnsyncedLogs();
+        _wasOffline = false;
+        if (!shouldSync) return;
+
+        _debounceTimer?.cancel();
+        _debounceTimer = Timer(const Duration(milliseconds: 1500), () {
+          syncAll();
+        });
+      });
+    } catch (e) {
+      debugPrint('[AutoSync] Connectivity listener unavailable: $e');
+    }
+
+    // 4. Smart foreground retry timer: only fires when offline or unsynced logs exist.
+    _retryTimer = Timer.periodic(const Duration(seconds: 45), (_) async {
+      User? user;
+      try {
+        user = FirebaseAuth.instance.currentUser;
+      } catch (_) {
+        return;
+      }
+      if (user == null) return;
+
+      final needsRetry = statusNotifier.value == SyncState.offline ||
+          await _hasUnsyncedLogs();
+      if (needsRetry) {
+        syncAll();
+      }
+    });
+  }
+
+  static Future<void> disposeAutoSync() async {
+    _debounceTimer?.cancel();
+    _retryTimer?.cancel();
+    await _authSub?.cancel();
+    await _connectivitySub?.cancel();
+    try {
+      WidgetsBinding.instance.removeObserver(_lifecycleObserver);
+    } catch (_) {}
+    _authSub = null;
+    _connectivitySub = null;
+    _autoSyncStarted = false;
+  }
+
+  static Future<bool> _hasUnsyncedLogs() async {
+    try {
+      final logs = await DoseLogService.getDoseLogs();
+      return logs.any((l) => l['synced'] != true);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Pure helper: ensures every medication has a valid UUID string.
+  static List<Map<String, dynamic>> ensureMedicationUuids(
+    List<dynamic> rawMeds, {
+    String Function()? idGenerator,
+  }) {
+    final gen = idGenerator ?? DoseLogService.generateUuidV4;
+    final out = <Map<String, dynamic>>[];
+    for (final raw in rawMeds) {
+      if (raw is! Map) continue;
+      final med = Map<String, dynamic>.from(raw);
+      final existingId = med['id']?.toString().trim();
+      if (!isValidUuid(existingId)) {
+        med['id'] = gen();
+      }
+      out.add(med);
+    }
+    return out;
+  }
+
+  /// Pure merge helper for medications.
+  static List<Map<String, dynamic>> mergeMedications(
+    List<dynamic> localMeds,
+    List<dynamic> cloudMeds,
+  ) {
+    final Map<String, Map<String, dynamic>> byId = {};
+
+    for (final raw in localMeds) {
+      if (raw is! Map) continue;
+      final med = Map<String, dynamic>.from(raw);
+      final id = med['id']?.toString() ?? '';
+      if (id.isNotEmpty) {
+        byId[id] = med;
+      }
+    }
+
+    for (final raw in cloudMeds) {
+      if (raw is! Map) continue;
+      final cloud = Map<String, dynamic>.from(raw);
+      final id = cloud['id']?.toString() ?? '';
+      if (id.isEmpty) continue;
+
+      if (byId.containsKey(id)) {
+        final merged = Map<String, dynamic>.from(byId[id]!);
+        merged['name'] = cloud['name'] ?? merged['name'];
+        merged['dosage'] = cloud['dosage'];
+        merged['schedule_type'] =
+            cloud['schedule_type'] ?? merged['schedule_type'];
+        if (cloud['slot_doses'] is Map) {
+          merged['slot_doses'] =
+              Map<String, dynamic>.from(cloud['slot_doses'] as Map);
+        }
+        merged['meal_timing'] = cloud['meal_timing'] ?? merged['meal_timing'];
+        merged['duration_days'] = cloud['duration_days'];
+        merged['start_date'] = cloud['start_date'] ?? merged['start_date'];
+        merged['needs_review'] = cloud['needs_review'] ?? merged['needs_review'];
+        merged['notes'] = cloud['notes'] ?? merged['notes'];
+        byId[id] = merged;
+      } else {
+        byId[id] = NotificationService.normalizeMedication(cloud);
+      }
+    }
+
+    return byId.values.toList();
+  }
+
+  /// Pure merge helper for dose logs.
+  static List<Map<String, dynamic>> mergeDoseLogs(
+    List<dynamic> localLogs,
+    List<dynamic> cloudLogs, {
+    Set<String> confirmedSyncedIds = const {},
+  }) {
+    final Map<String, Map<String, dynamic>> byId = {};
+
+    for (final raw in localLogs) {
+      if (raw is! Map) continue;
+      final log = Map<String, dynamic>.from(raw);
+      final id = log['id']?.toString() ?? '';
+      if (id.isEmpty) continue;
+      if (confirmedSyncedIds.contains(id)) {
+        log['synced'] = true;
+      }
+      byId[id] = log;
+    }
+
+    for (final raw in cloudLogs) {
+      if (raw is! Map) continue;
+      final cloud = Map<String, dynamic>.from(raw);
+      final id = cloud['id']?.toString() ?? '';
+      if (id.isEmpty) continue;
+
+      final existingLocal = byId[id];
+      if (existingLocal != null && existingLocal['synced'] != true) {
+        continue;
+      }
+
+      cloud['synced'] = true;
+      byId[id] = cloud;
+    }
+
+    final merged = byId.values.toList();
+    merged.sort((a, b) {
+      final ta =
+          DateTime.tryParse((a['logged_at'] ?? '').toString()) ?? DateTime(1970);
+      final tb =
+          DateTime.tryParse((b['logged_at'] ?? '').toString()) ?? DateTime(1970);
+      return tb.compareTo(ta);
+    });
+    return merged;
+  }
+
+  static Future<http.Response?> _authorizedRequest({
+    required String method,
+    required String url,
+    Object? jsonBody,
+  }) async {
+    User? user;
+    try {
+      user = FirebaseAuth.instance.currentUser;
+    } catch (_) {
+      return null;
+    }
+    if (user == null) return null;
+
+    Future<http.Response> sendWithToken(String token) async {
+      final uri = Uri.parse(url);
+      final headers = {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        'X-Pinggy-No-Screen': 'true',
+        'User-Agent': 'CareSenseApp/1.0',
+      };
+      final bodyStr = jsonBody == null ? null : jsonEncode(jsonBody);
+      switch (method.toUpperCase()) {
+        case 'GET':
+          return http
+              .get(uri, headers: headers)
+              .timeout(const Duration(seconds: 20));
+        case 'POST':
+          return http
+              .post(uri, headers: headers, body: bodyStr)
+              .timeout(const Duration(seconds: 20));
+        case 'DELETE':
+          return http
+              .delete(uri, headers: headers)
+              .timeout(const Duration(seconds: 20));
+        default:
+          throw UnsupportedError('Unsupported HTTP method: $method');
+      }
+    }
+
+    final String? token = await user.getIdToken();
+    if (token == null || token.isEmpty) return null;
+
+    http.Response resp = await sendWithToken(token);
+    if (resp.statusCode == 401) {
+      final String? refreshed = await user.getIdToken(true);
+      if (refreshed != null && refreshed.isNotEmpty) {
+        resp = await sendWithToken(refreshed);
+      }
+    }
+    return resp;
+  }
+
+  /// Offline-first, queued, non-blocking cloud sync for medications and dose logs.
+  static Future<SyncResult> syncAll() => _executeWithQueue(_performSync);
+
+  static Future<SyncResult> _performSync() async {
+    User? user;
+    try {
+      user = FirebaseAuth.instance.currentUser;
+    } catch (_) {
+      statusNotifier.value = SyncState.idle;
+      return const SyncResult(
+        success: false,
+        message: 'Firebase not initialized.',
+      );
+    }
+    if (user == null) {
+      statusNotifier.value = SyncState.idle;
+      return const SyncResult(
+        success: false,
+        message: 'Sign in to sync with cloud.',
+      );
+    }
+
+    statusNotifier.value = SyncState.syncing;
+    int pushedMeds = 0;
+    int pushedLogs = 0;
+    int pulledMeds = 0;
+    int pulledLogs = 0;
+    bool hadNetworkFailure = false;
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      try {
+        await prefs.reload();
+      } catch (_) {}
+
+      // 1. Ensure all local medications have valid UUIDs and persist before push.
+      final rawMedsJson = prefs.getString('saved_medications') ?? '[]';
+      final decodedMeds = jsonDecode(rawMedsJson);
+      final List<dynamic> localMedsRaw = decodedMeds is List ? decodedMeds : [];
+      final localMeds = ensureMedicationUuids(localMedsRaw);
+      if (localMeds.length == localMedsRaw.length) {
+        await prefs.setString('saved_medications', jsonEncode(localMeds));
+      }
+
+      // 2. Push local medications to backend.
+      if (localMeds.isNotEmpty) {
+        final medPayloads = localMeds.map((m) {
+          final norm = NotificationService.normalizeMedication(m);
+          return {
+            'id': norm['id'],
+            'name': norm['name'],
+            'dosage': norm['dosage'],
+            'schedule_type': norm['schedule_type'],
+            'slot_doses': norm['slot_doses'],
+            'meal_timing': norm['meal_timing'],
+            'duration_days': norm['duration_days'],
+            'start_date': norm['start_date'],
+            'needs_review': (norm['schedule_type'] == 'needs_review' ||
+                norm['schedule_type'] == 'unsupported_cadence'),
+            'notes': norm['warning_note'],
+          };
+        }).toList();
+
+        final pushMedsResp = await _authorizedRequest(
+          method: 'POST',
+          url: ApiConstants.medsSyncEndpoint,
+          jsonBody: medPayloads,
+        );
+        if (pushMedsResp != null && pushMedsResp.statusCode == 200) {
+          final body = jsonDecode(pushMedsResp.body);
+          if (body is Map && body['synced_ids'] is List) {
+            pushedMeds = (body['synced_ids'] as List).length;
+          }
+        } else {
+          hadNetworkFailure = true;
+          debugPrint('[Sync] Meds push failed: ${pushMedsResp?.statusCode}');
+        }
+      }
+
+      // 3. Push unsynced dose logs and record confirmed synced_ids.
+      final localLogs = await DoseLogService.getDoseLogs();
+      final unsyncedLogs = localLogs
+          .where((l) => l['synced'] != true)
+          .map((l) => {
+                'id': l['id'],
+                'medication_id': l['medication_id'],
+                'scheduled_for': l['scheduled_for'],
+                'slot': l['slot'],
+                'dose_amount': l['dose_amount'],
+                'status': l['status'],
+                'logged_at': l['logged_at'],
+              })
+          .toList();
+
+      final Set<String> confirmedSyncedIds = {};
+      if (unsyncedLogs.isNotEmpty) {
+        final pushLogsResp = await _authorizedRequest(
+          method: 'POST',
+          url: ApiConstants.doseLogsSyncEndpoint,
+          jsonBody: unsyncedLogs,
+        );
+        if (pushLogsResp != null && pushLogsResp.statusCode == 200) {
+          final body = jsonDecode(pushLogsResp.body);
+          if (body is Map && body['synced_ids'] is List) {
+            for (final id in body['synced_ids'] as List) {
+              confirmedSyncedIds.add(id.toString());
+            }
+            pushedLogs = confirmedSyncedIds.length;
+          }
+        } else {
+          hadNetworkFailure = true;
+          debugPrint(
+              '[Sync] Dose logs push failed: ${pushLogsResp?.statusCode}');
+        }
+      }
+
+      // 4. Pull & merge cloud medications.
+      List<dynamic> cloudMeds = [];
+      final getMedsResp = await _authorizedRequest(
+        method: 'GET',
+        url: ApiConstants.medsEndpoint,
+      );
+      if (getMedsResp != null && getMedsResp.statusCode == 200) {
+        final body = jsonDecode(getMedsResp.body);
+        if (body is Map && body['medications'] is List) {
+          cloudMeds = body['medications'] as List;
+          pulledMeds = cloudMeds.length;
+        }
+      } else {
+        hadNetworkFailure = true;
+      }
+
+      final int previousMedCount = localMeds.length;
+      final mergedMeds = mergeMedications(localMeds, cloudMeds);
+      await prefs.setString('saved_medications', jsonEncode(mergedMeds));
+
+      if (mergedMeds.length > previousMedCount) {
+        try {
+          await NotificationService().scheduleMedicationReminders(mergedMeds);
+        } catch (e) {
+          debugPrint('[Sync] Alarm reschedule after pull failed: $e');
+        }
+      }
+
+      // 5. Pull & merge cloud dose logs (always reload first for background isolate safety).
+      List<dynamic> cloudLogs = [];
+      final getLogsResp = await _authorizedRequest(
+        method: 'GET',
+        url: ApiConstants.doseLogsEndpoint,
+      );
+      if (getLogsResp != null && getLogsResp.statusCode == 200) {
+        final body = jsonDecode(getLogsResp.body);
+        if (body is Map && body['dose_logs'] is List) {
+          cloudLogs = body['dose_logs'] as List;
+          pulledLogs = cloudLogs.length;
+        }
+      } else {
+        hadNetworkFailure = true;
+      }
+
+      try {
+        await prefs.reload();
+      } catch (_) {}
+      final latestLocalLogs = await DoseLogService.getDoseLogs();
+      final mergedLogs = mergeDoseLogs(
+        latestLocalLogs,
+        cloudLogs,
+        confirmedSyncedIds: confirmedSyncedIds,
+      );
+      await prefs.setString(DoseLogService.storageKey, jsonEncode(mergedLogs));
+
+      if (hadNetworkFailure) {
+        _wasOffline = true;
+        statusNotifier.value = SyncState.offline;
+        return const SyncResult(
+          success: false,
+          message: 'Offline — changes saved locally.',
+        );
+      }
+
+      _wasOffline = false;
+      statusNotifier.value = SyncState.synced;
+      syncCompletedTick.value++;
+
+      debugPrint(
+        '[Sync] Done: pushed($pushedMeds meds, $pushedLogs logs), pulled($pulledMeds meds, $pulledLogs logs)',
+      );
+      return SyncResult(
+        success: true,
+        pushedMeds: pushedMeds,
+        pushedLogs: pushedLogs,
+        pulledMeds: pulledMeds,
+        pulledLogs: pulledLogs,
+        message: 'Synced ($pushedMeds meds, $pushedLogs logs pushed).',
+      );
+    } catch (e) {
+      _wasOffline = true;
+      statusNotifier.value = SyncState.offline;
+      debugPrint('[Sync] Error during syncAll: $e');
+      return const SyncResult(
+        success: false,
+        message: 'Offline — changes saved locally.',
+      );
+    }
+  }
+
+  /// Best-effort remote deletion when removing a medication locally.
+  static Future<void> deleteMedicationRemote(String medId) async {
+    try {
+      final resp = await _authorizedRequest(
+        method: 'DELETE',
+        url: '${ApiConstants.medsEndpoint}/$medId',
+      );
+      if (resp != null && resp.statusCode != 200 && resp.statusCode != 404) {
+        debugPrint(
+            '[Sync] Remote delete failed for $medId: HTTP ${resp.statusCode}');
+      }
+    } catch (e) {
+      debugPrint('[Sync] Remote delete error for $medId: $e');
+    }
+  }
+
+  /// Permanently deletes all user medications and dose logs from cloud AND device.
+  static Future<void> deleteAllUserData() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      throw Exception('You must be signed in to delete your cloud data.');
+    }
+
+    final resp = await _authorizedRequest(
+      method: 'DELETE',
+      url: ApiConstants.userDataEndpoint,
+    );
+    if (resp == null) {
+      throw Exception('Could not authenticate request. Please sign in again.');
+    }
+    if (resp.statusCode != 200) {
+      String detail = 'HTTP ${resp.statusCode}';
+      try {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map && decoded['detail'] != null) {
+          detail = decoded['detail'].toString();
+        }
+      } catch (_) {}
+      throw Exception('Cloud deletion failed: $detail');
+    }
+
+    try {
+      await NotificationService().flutterLocalNotificationsPlugin.cancelAll();
+    } catch (e) {
+      debugPrint('[DeleteMyData] Failed to cancel local alarms: $e');
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('saved_medications');
+    await prefs.remove(DoseLogService.storageKey);
+    syncCompletedTick.value++;
+  }
+}

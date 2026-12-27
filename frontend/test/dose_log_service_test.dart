@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/screens/meds_calendar_screen.dart';
 import 'package:frontend/services/dose_log_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -197,6 +198,16 @@ void main() {
       expect(allLogs.first['status'], 'taken');
       expect(allLogs.first['dose_amount'], '0.5');
       expect(allLogs.first['synced'], false);
+    });
+  });
+
+  group('isFutureCalendarDate', () {
+    test('compares local calendar dates only', () {
+      final now = DateTime(2026, 12, 27, 9, 15);
+      expect(isFutureCalendarDate(DateTime(2026, 12, 26, 23, 59), now: now), false);
+      expect(isFutureCalendarDate(DateTime(2026, 12, 27, 0, 0), now: now), false);
+      expect(isFutureCalendarDate(DateTime(2026, 12, 27, 23, 59), now: now), false);
+      expect(isFutureCalendarDate(DateTime(2026, 12, 28, 0, 1), now: now), true);
     });
   });
 }

@@ -5,6 +5,11 @@ class ApiConstants {
   
   static String get predictEndpoint => '$baseUrl/screening/predict';
   static String get extractMedsEndpoint => '$baseUrl/meds/extract';
+  static String get medsEndpoint => '$baseUrl/meds';
+  static String get medsSyncEndpoint => '$baseUrl/meds/sync';
+  static String get doseLogsEndpoint => '$baseUrl/dose-logs';
+  static String get doseLogsSyncEndpoint => '$baseUrl/dose-logs/sync';
+  static String get userDataEndpoint => '$baseUrl/user/data';
   static String get chatEndpoint => '$baseUrl/chat';
 
   static Future<void> init() async {

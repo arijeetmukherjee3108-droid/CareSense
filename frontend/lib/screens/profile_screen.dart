@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:frontend/services/history_service.dart';
+import 'package:frontend/services/sync_service.dart';
 import 'package:frontend/screens/history_screen.dart';
 import 'package:frontend/screens/prescription_history_screen.dart';
 import 'package:frontend/screens/profile_edit_screen.dart';
@@ -21,6 +22,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   int _totalScreenings = 0;
   bool _isDarkMode = true;
   String _phoneNumber = '8269006900';
+  bool _isDeletingData = false;
 
   @override
   void initState() {
@@ -37,6 +39,54 @@ class _ProfileScreenState extends State<ProfileScreen> {
         _phoneNumber = prefs.getString('user_phone') ?? '8269006900';
         _isDarkMode = themeNotifier.value == ThemeMode.dark;
       });
+    }
+  }
+
+  Future<void> _confirmAndDeleteAllData() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete My Data?'),
+        content: const Text(
+          'This will permanently delete all your saved medications, adherence logs, '
+          'and scheduled reminders from both this device and the cloud. '
+          'This action cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.redAccent,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Delete Permanently'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    setState(() => _isDeletingData = true);
+    try {
+      await SyncService.deleteAllUserData();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('All medications, adherence logs, and reminders have been deleted.'),
+        ),
+      );
+      _loadProfileData();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not delete data: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _isDeletingData = false);
     }
   }
 
@@ -81,6 +131,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ElevatedButton(
               onPressed: () async {
                 await ApiConstants.updateBaseUrl(controller.text.trim());
+                SyncService.syncAll();
                 if (context.mounted) {
                   Navigator.pop(context);
                   ScaffoldMessenger.of(context).showSnackBar(
@@ -255,7 +306,38 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 );
               },
             ),
-            const SizedBox(height: 32),
+            const SizedBox(height: 16),
+
+            // Delete My Data (Privacy Control)
+            SizedBox(
+              width: double.infinity,
+              height: 52,
+              child: OutlinedButton.icon(
+                onPressed: _isDeletingData ? null : _confirmAndDeleteAllData,
+                icon: _isDeletingData
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.redAccent,
+                        ),
+                      )
+                    : const Icon(Icons.delete_forever_rounded),
+                label: Text(
+                  _isDeletingData ? 'Deleting Data...' : 'Delete My Data',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.redAccent,
+                  side: BorderSide(color: Colors.redAccent.withValues(alpha: 0.6)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
 
             // Sign Out Button
             SizedBox(

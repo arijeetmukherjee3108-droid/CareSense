@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/services/dose_log_service.dart';
 import 'package:frontend/services/notification_service.dart';
+import 'package:frontend/services/sync_service.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,6 +14,17 @@ import 'package:table_calendar/table_calendar.dart';
 import 'ai_first_aid_screen.dart';
 import 'home_screen.dart';
 import 'prescription_screen.dart';
+
+/// Timezone-safe date-only check: returns true only when [selectedDate]'s
+/// local calendar date is strictly after [now]'s local calendar date.
+bool isFutureCalendarDate(DateTime selectedDate, {DateTime? now}) {
+  final ref = (now ?? DateTime.now()).toLocal();
+  final localSelected = selectedDate.toLocal();
+  final today = DateTime(ref.year, ref.month, ref.day);
+  final selectedDay =
+      DateTime(localSelected.year, localSelected.month, localSelected.day);
+  return selectedDay.isAfter(today);
+}
 
 class MedsCalendarScreen extends StatefulWidget {
   final void Function({
@@ -41,20 +53,40 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    SyncService.syncCompletedTick.addListener(_onSyncCompleted);
     _loadData();
   }
 
   @override
   void dispose() {
+    SyncService.syncCompletedTick.removeListener(_onSyncCompleted);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _onSyncCompleted() {
+    if (mounted) {
+      _loadData();
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      // Reload SharedPreferences so background Taken/Skip/Snooze taps appear immediately.
       _loadData();
+    }
+  }
+
+  Future<void> _triggerSync({bool showToast = false}) async {
+    final result = await SyncService.syncAll();
+    if (!mounted) return;
+    if (showToast && result.message != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result.message!),
+          duration: const Duration(seconds: 2),
+        ),
+      );
     }
   }
 
@@ -87,12 +119,18 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
   }
 
   Future<void> _deleteMedication(int index) async {
+    final removed = _allMeds[index];
+    final String medId = removed is Map ? (removed['id']?.toString() ?? '') : '';
+
     final prefs = await SharedPreferences.getInstance();
     setState(() {
       _allMeds.removeAt(index);
     });
     await prefs.setString('saved_medications', jsonEncode(_allMeds));
     await NotificationService().scheduleMedicationReminders(_allMeds);
+    if (medId.isNotEmpty) {
+      SyncService.deleteMedicationRemote(medId);
+    }
   }
 
   DateTime _scheduledDateTimeForSlot(
@@ -111,6 +149,8 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
     required String doseAmount,
     required String status,
   }) async {
+    if (isFutureCalendarDate(_selectedDay)) return;
+
     final slotTimes = med['slot_times'] is Map
         ? Map<String, String>.from(
             (med['slot_times'] as Map).map((k, v) => MapEntry('$k', '$v')),
@@ -127,9 +167,12 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
       scheduledFor: scheduledFor,
     );
     await _loadData();
+    _triggerSync(showToast: false);
   }
 
   Future<void> _logSosDose(Map<String, dynamic> med) async {
+    if (isFutureCalendarDate(_selectedDay)) return;
+
     await DoseLogService.recordDoseLog(
       medicationId: med['id'].toString(),
       slot: 'as_needed',
@@ -138,6 +181,7 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
       scheduledFor: null,
     );
     await _loadData();
+    _triggerSync(showToast: false);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -147,7 +191,11 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
     );
   }
 
-  String? _statusForSlotOnDay(String medId, DateTime day, String slot) {
+  Map<String, dynamic>? _logForSlotOnDay(
+    String medId,
+    DateTime day,
+    String slot,
+  ) {
     final targetKey = DoseLogService.localDateKey(day);
     for (final log in _doseLogs) {
       if (log['medication_id']?.toString() != medId) continue;
@@ -156,10 +204,61 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
         (log['scheduled_for'] ?? log['logged_at'] ?? '').toString(),
       );
       if (ts != null && DoseLogService.localDateKey(ts) == targetKey) {
-        return log['status']?.toString();
+        return log;
       }
     }
     return null;
+  }
+
+  String _formatLoggedClockTime(String? loggedAtIso) {
+    if (loggedAtIso == null || loggedAtIso.isEmpty) return '';
+    final dt = DateTime.tryParse(loggedAtIso);
+    if (dt == null) return '';
+    final local = dt.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    return '$hh:$mm';
+  }
+
+  Future<void> _confirmChangeLoggedStatus({
+    required Map<String, dynamic> med,
+    required String slot,
+    required String doseAmount,
+    required String currentStatus,
+  }) async {
+    if (isFutureCalendarDate(_selectedDay)) return;
+
+    final String nextStatus = currentStatus == 'taken' ? 'skipped' : 'taken';
+    final String currentLabel = currentStatus == 'taken' ? 'Taken' : 'Skipped';
+    final String nextLabel = nextStatus == 'taken' ? 'Taken' : 'Skipped';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Change logged status?'),
+        content: Text(
+          'Switch this dose from $currentLabel to $nextLabel?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Confirm'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+    await _logDailyDose(
+      med: med,
+      slot: slot,
+      doseAmount: doseAmount,
+      status: nextStatus,
+    );
   }
 
   String? _lastSosLogTime(String medId) {
@@ -356,26 +455,31 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
     }
   }
 
-  Widget _buildStatusBadge(String? status) {
+  Widget _buildStatusBadge(String? status, {bool isFuture = false}) {
     final String label;
     final Color color;
-    switch (status) {
-      case 'taken':
-        label = 'Taken';
-        color = Colors.greenAccent;
-        break;
-      case 'skipped':
-        label = 'Skipped';
-        color = Colors.grey;
-        break;
-      case 'snoozed':
-        label = 'Snoozed';
-        color = Colors.amber;
-        break;
-      default:
-        label = 'Pending';
-        color = Colors.blueGrey[300]!;
-        break;
+    if (isFuture && status == null) {
+      label = 'Upcoming';
+      color = Colors.grey;
+    } else {
+      switch (status) {
+        case 'taken':
+          label = 'Taken';
+          color = Colors.greenAccent;
+          break;
+        case 'skipped':
+          label = 'Skipped';
+          color = Colors.grey;
+          break;
+        case 'snoozed':
+          label = 'Snoozed';
+          color = Colors.amber;
+          break;
+        default:
+          label = 'Pending';
+          color = Colors.blueGrey[300]!;
+          break;
+      }
     }
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -418,6 +522,7 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
     final dayMeds = categorized['daily'] ?? [];
     final sosMeds = categorized['as_needed'] ?? [];
     final flaggedMeds = categorized['flagged'] ?? [];
+    final bool isSelectedFuture = isFutureCalendarDate(_selectedDay);
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -443,7 +548,58 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 4),
+                      ValueListenableBuilder<SyncState>(
+                        valueListenable: SyncService.statusNotifier,
+                        builder: (context, syncState, _) {
+                          final Widget icon;
+                          final String tooltip;
+                          switch (syncState) {
+                            case SyncState.syncing:
+                              icon = const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: primaryTeal,
+                                ),
+                              );
+                              tooltip = 'Syncing with cloud...';
+                              break;
+                            case SyncState.synced:
+                              icon = const Icon(
+                                Icons.cloud_done_outlined,
+                                color: primaryTeal,
+                                size: 20,
+                              );
+                              tooltip = 'Synced — tap to refresh';
+                              break;
+                            case SyncState.offline:
+                              icon = const Icon(
+                                Icons.cloud_off_outlined,
+                                color: Colors.orangeAccent,
+                                size: 20,
+                              );
+                              tooltip = 'Offline — tap to retry sync';
+                              break;
+                            case SyncState.idle:
+                              icon = const Icon(
+                                Icons.cloud_queue_outlined,
+                                color: primaryTeal,
+                                size: 20,
+                              );
+                              tooltip = 'Tap to sync with cloud';
+                              break;
+                          }
+                          return IconButton(
+                            tooltip: tooltip,
+                            onPressed: syncState == SyncState.syncing
+                                ? null
+                                : () => _triggerSync(showToast: true),
+                            icon: icon,
+                          );
+                        },
+                      ),
                       TextButton.icon(
                         onPressed: _openAskAIMeds,
                         icon: const Icon(Icons.smart_toy_rounded, size: 18, color: primaryTeal),
@@ -671,11 +827,33 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                           ),
                         ),
 
+                      if (isSelectedFuture)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: isDark ? Colors.white.withValues(alpha: 0.06) : Colors.blueGrey[50],
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.schedule_rounded, size: 16, color: subTextColor),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Upcoming date — logging unlocks on this date.',
+                                  style: TextStyle(fontSize: 12, color: subTextColor),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
                       if (dayMeds.isNotEmpty) ...[
                         Padding(
                           padding: const EdgeInsets.only(bottom: 10),
                           child: Text(
-                            'Scheduled Today',
+                            isSelectedFuture ? 'Scheduled (Upcoming)' : 'Scheduled Today',
                             style: TextStyle(
                               color: textColor,
                               fontSize: 15,
@@ -767,8 +945,14 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                                   final doseAmount = slotDoses[slot]!;
                                   final timeStr = slotTimes[slot] ??
                                       NotificationService.defaultSlotTimes[slot]!;
-                                  final status =
-                                      _statusForSlotOnDay(medId, _selectedDay, slot);
+                                  final slotLog =
+                                      _logForSlotOnDay(medId, _selectedDay, slot);
+                                  final status = slotLog?['status']?.toString();
+                                  final bool isFinalized =
+                                      status == 'taken' || status == 'skipped';
+                                  final String clockStr = _formatLoggedClockTime(
+                                    slotLog?['logged_at']?.toString(),
+                                  );
 
                                   return Padding(
                                     padding: const EdgeInsets.only(top: 8),
@@ -796,38 +980,87 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                                                   ),
                                                 ),
                                                 const SizedBox(height: 4),
-                                                _buildStatusBadge(status),
+                                                if (isFinalized)
+                                                  Text(
+                                                    status == 'taken'
+                                                        ? (clockStr.isNotEmpty
+                                                            ? 'Taken at $clockStr'
+                                                            : 'Taken')
+                                                        : 'Skipped',
+                                                    style: TextStyle(
+                                                      color: status == 'taken'
+                                                          ? Colors.greenAccent
+                                                          : Colors.grey[400],
+                                                      fontSize: 12,
+                                                      fontWeight: FontWeight.w600,
+                                                    ),
+                                                  )
+                                                else
+                                                  _buildStatusBadge(
+                                                    status,
+                                                    isFuture: isSelectedFuture,
+                                                  ),
                                               ],
                                             ),
                                           ),
-                                          TextButton(
-                                            onPressed: () => _logDailyDose(
-                                              med: med,
-                                              slot: slot,
-                                              doseAmount: doseAmount,
-                                              status: 'taken',
+                                          if (isFinalized) ...[
+                                            if (!isSelectedFuture)
+                                              TextButton(
+                                                onPressed: () => _confirmChangeLoggedStatus(
+                                                  med: med,
+                                                  slot: slot,
+                                                  doseAmount: doseAmount,
+                                                  currentStatus: status!,
+                                                ),
+                                                style: TextButton.styleFrom(
+                                                  foregroundColor: Colors.grey[400],
+                                                  minimumSize: Size.zero,
+                                                  padding: const EdgeInsets.symmetric(
+                                                    horizontal: 10,
+                                                    vertical: 6,
+                                                  ),
+                                                ),
+                                                child: const Text(
+                                                  'Change',
+                                                  style: TextStyle(fontSize: 12),
+                                                ),
+                                              ),
+                                          ] else ...[
+                                            TextButton(
+                                              onPressed: isSelectedFuture
+                                                  ? null
+                                                  : () => _logDailyDose(
+                                                        med: med,
+                                                        slot: slot,
+                                                        doseAmount: doseAmount,
+                                                        status: 'taken',
+                                                      ),
+                                              style: TextButton.styleFrom(
+                                                foregroundColor: Colors.greenAccent,
+                                                disabledForegroundColor: Colors.grey[600],
+                                                minimumSize: Size.zero,
+                                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                              ),
+                                              child: const Text('Taken', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                                             ),
-                                            style: TextButton.styleFrom(
-                                              foregroundColor: Colors.greenAccent,
-                                              minimumSize: Size.zero,
-                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                            TextButton(
+                                              onPressed: isSelectedFuture
+                                                  ? null
+                                                  : () => _logDailyDose(
+                                                        med: med,
+                                                        slot: slot,
+                                                        doseAmount: doseAmount,
+                                                        status: 'skipped',
+                                                      ),
+                                              style: TextButton.styleFrom(
+                                                foregroundColor: Colors.grey[300],
+                                                disabledForegroundColor: Colors.grey[600],
+                                                minimumSize: Size.zero,
+                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                              ),
+                                              child: const Text('Skip', style: TextStyle(fontSize: 12)),
                                             ),
-                                            child: const Text('Taken', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                                          ),
-                                          TextButton(
-                                            onPressed: () => _logDailyDose(
-                                              med: med,
-                                              slot: slot,
-                                              doseAmount: doseAmount,
-                                              status: 'skipped',
-                                            ),
-                                            style: TextButton.styleFrom(
-                                              foregroundColor: Colors.grey[300],
-                                              minimumSize: Size.zero,
-                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                                            ),
-                                            child: const Text('Skip', style: TextStyle(fontSize: 12)),
-                                          ),
+                                          ],
                                         ],
                                       ),
                                     ),
@@ -922,12 +1155,14 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                                       style: TextStyle(color: Colors.grey[400], fontSize: 11.5),
                                     ),
                                     ElevatedButton.icon(
-                                      onPressed: () => _logSosDose(med),
+                                      onPressed: isSelectedFuture ? null : () => _logSosDose(med),
                                       icon: const Icon(Icons.add_task, size: 16),
                                       label: const Text('Log Dose Taken', style: TextStyle(fontSize: 12)),
                                       style: ElevatedButton.styleFrom(
                                         backgroundColor: Colors.amber[700],
                                         foregroundColor: Colors.white,
+                                        disabledBackgroundColor: Colors.grey[800],
+                                        disabledForegroundColor: Colors.grey[500],
                                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                                         minimumSize: Size.zero,
                                       ),
