@@ -24,7 +24,7 @@ void main() async {
   await ApiConstants.init();
   final prefs = await SharedPreferences.getInstance();
   final isLoggedIn = prefs.getBool('is_logged_in') ?? false;
-  final isOnboarded = prefs.getBool('is_onboarded') ?? false;
+  final isOnboarded = await SyncService.isProfileCompletedLocally();
   SyncService.startAutoSync();
   if (isLoggedIn) {
     // Non-blocking initial cloud sync on app launch

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db import Base
@@ -23,6 +23,16 @@ class UserDB(Base):
     full_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     auth_provider: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     photo_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    date_of_birth: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    biological_sex: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    blood_group: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    phone_number: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    drug_allergies: Mapped[Optional[list]] = mapped_column(JSON, nullable=True, default=list)
+    health_conditions: Mapped[Optional[list]] = mapped_column(JSON, nullable=True, default=list)
+    morning_dose_time: Mapped[str] = mapped_column(String(16), nullable=False, default="08:00")
+    afternoon_dose_time: Mapped[str] = mapped_column(String(16), nullable=False, default="13:30")
+    night_dose_time: Mapped[str] = mapped_column(String(16), nullable=False, default="21:00")
+    profile_completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
     last_login_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
 

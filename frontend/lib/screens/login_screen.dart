@@ -133,10 +133,17 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _completePostLogin({String? fullNameOverride}) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('is_logged_in', true);
-    SyncService.syncUserProfile(fullNameOverride: fullNameOverride);
-    SyncService.syncAll();
+    unawaited(SyncService.syncUserProfile(fullNameOverride: fullNameOverride));
+    unawaited(SyncService.syncAll());
 
-    final isOnboarded = prefs.getBool('is_onboarded') ?? false;
+    bool isOnboarded = await SyncService.isProfileCompletedLocally();
+    if (!isOnboarded) {
+      final remoteProfile = await SyncService.fetchUserProfile();
+      if (remoteProfile != null && remoteProfile['profile_completed'] == true) {
+        isOnboarded = true;
+      }
+    }
+
     if (!mounted) return;
     if (isOnboarded) {
       Navigator.pushReplacement(

@@ -7,7 +7,7 @@ import os
 from typing import Generator
 
 from dotenv import load_dotenv
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 load_dotenv(override=True)
@@ -50,11 +50,44 @@ engine = _build_engine(DATABASE_URL)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
 
+def _migrate_users_table(target_engine) -> None:
+    """Safely add new profile columns to an existing `users` table (Postgres & SQLite)."""
+    inspector = inspect(target_engine)
+    if "users" not in inspector.get_table_names():
+        return
+
+    existing_cols = {col["name"] for col in inspector.get_columns("users")}
+    is_sqlite = target_engine.dialect.name == "sqlite"
+
+    json_ddl = "TEXT DEFAULT '[]'" if is_sqlite else "JSON DEFAULT '[]'::json"
+    bool_ddl = "BOOLEAN NOT NULL DEFAULT 0" if is_sqlite else "BOOLEAN NOT NULL DEFAULT FALSE"
+
+    desired_columns = {
+        "date_of_birth": "VARCHAR(32)",
+        "biological_sex": "VARCHAR(32)",
+        "blood_group": "VARCHAR(16)",
+        "phone_number": "VARCHAR(32)",
+        "drug_allergies": json_ddl,
+        "health_conditions": json_ddl,
+        "morning_dose_time": "VARCHAR(16) NOT NULL DEFAULT '08:00'",
+        "afternoon_dose_time": "VARCHAR(16) NOT NULL DEFAULT '13:30'",
+        "night_dose_time": "VARCHAR(16) NOT NULL DEFAULT '21:00'",
+        "profile_completed": bool_ddl,
+    }
+
+    with target_engine.begin() as conn:
+        for col_name, col_ddl in desired_columns.items():
+            if col_name not in existing_cols:
+                conn.execute(text(f"ALTER TABLE users ADD COLUMN {col_name} {col_ddl}"))
+                logger.info("Added missing column users.%s", col_name)
+
+
 def init_db() -> None:
     # Import ORM models so metadata registers every table before create_all.
     from src import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    _migrate_users_table(engine)
     logger.info("Database initialized (%s).", "sqlite" if DATABASE_URL.startswith("sqlite") else "postgresql")
 
 

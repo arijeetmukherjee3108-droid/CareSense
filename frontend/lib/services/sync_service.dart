@@ -332,6 +332,10 @@ class SyncService {
           return http
               .post(uri, headers: headers, body: bodyStr)
               .timeout(const Duration(seconds: 20));
+        case 'PUT':
+          return http
+              .put(uri, headers: headers, body: bodyStr)
+              .timeout(const Duration(seconds: 20));
         case 'DELETE':
           return http
               .delete(uri, headers: headers)
@@ -352,6 +356,151 @@ class SyncService {
       }
     }
     return resp;
+  }
+
+  static String profileCompletedKey(String? uid) =>
+      (uid != null && uid.isNotEmpty) ? 'profile_completed_$uid' : 'is_onboarded';
+
+  static String? get currentUidOrNull {
+    try {
+      return FirebaseAuth.instance.currentUser?.uid;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> isProfileCompletedLocally({String? uid}) async {
+    final prefs = await SharedPreferences.getInstance();
+    final effectiveUid = uid ?? currentUidOrNull;
+    if (effectiveUid != null && effectiveUid.isNotEmpty) {
+      final perUser = prefs.getBool(profileCompletedKey(effectiveUid));
+      if (perUser != null) return perUser;
+    }
+    return prefs.getBool('is_onboarded') ?? false;
+  }
+
+  static Future<void> saveLocalProfile({
+    String? uid,
+    String? dateOfBirth,
+    String? biologicalSex,
+    String? bloodGroup,
+    String? phoneNumber,
+    List<String>? drugAllergies,
+    List<String>? healthConditions,
+    String morningDoseTime = '08:00',
+    String afternoonDoseTime = '13:30',
+    String nightDoseTime = '21:00',
+    bool profileCompleted = true,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final effectiveUid = uid ?? currentUidOrNull;
+
+    if (dateOfBirth != null && dateOfBirth.isNotEmpty) {
+      await prefs.setString('user_dob', dateOfBirth);
+    }
+    if (biologicalSex != null && biologicalSex.isNotEmpty) {
+      await prefs.setString('user_sex', biologicalSex);
+    }
+    if (bloodGroup != null && bloodGroup.isNotEmpty) {
+      await prefs.setString('user_blood_group', bloodGroup);
+    }
+    if (phoneNumber != null) {
+      await prefs.setString('user_phone', phoneNumber);
+    }
+    if (drugAllergies != null) {
+      await prefs.setString('user_drug_allergies', jsonEncode(drugAllergies));
+    }
+    if (healthConditions != null) {
+      await prefs.setString(
+        'user_health_conditions',
+        jsonEncode(healthConditions),
+      );
+    }
+    await prefs.setString('morning_dose_time', morningDoseTime);
+    await prefs.setString('afternoon_dose_time', afternoonDoseTime);
+    await prefs.setString('night_dose_time', nightDoseTime);
+
+    await prefs.setBool('is_onboarded', profileCompleted);
+    if (effectiveUid != null && effectiveUid.isNotEmpty) {
+      await prefs.setBool(profileCompletedKey(effectiveUid), profileCompleted);
+    }
+  }
+
+  /// Offline-first `PUT /users/profile` update. Never throws so UI isn't blocked.
+  static Future<Map<String, dynamic>?> saveUserProfile(
+    Map<String, dynamic> payload,
+  ) async {
+    try {
+      final resp = await _authorizedRequest(
+        method: 'PUT',
+        url: ApiConstants.usersProfileEndpoint,
+        jsonBody: payload,
+      );
+      if (resp != null && resp.statusCode == 200) {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map<String, dynamic>) {
+          final uid = decoded['uid']?.toString() ?? currentUidOrNull;
+          final prefs = await SharedPreferences.getInstance();
+          if (decoded['profile_completed'] == true) {
+            await prefs.setBool('is_onboarded', true);
+            if (uid != null && uid.isNotEmpty) {
+              await prefs.setBool(profileCompletedKey(uid), true);
+            }
+          }
+          return decoded;
+        }
+      } else if (resp != null) {
+        debugPrint('[Sync] PUT /users/profile returned HTTP ${resp.statusCode}');
+      }
+    } catch (e) {
+      debugPrint('[Sync] saveUserProfile skipped (offline/error): $e');
+    }
+    return null;
+  }
+
+  /// Best-effort `GET /users/me` fetch. Caches `profile_completed` locally if true.
+  static Future<Map<String, dynamic>?> fetchUserProfile() async {
+    try {
+      final resp = await _authorizedRequest(
+        method: 'GET',
+        url: ApiConstants.usersMeEndpoint,
+      );
+      if (resp != null && resp.statusCode == 200) {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map<String, dynamic>) {
+          final bool completed = decoded['profile_completed'] == true;
+          final List<String> allergies = (decoded['drug_allergies'] is List)
+              ? (decoded['drug_allergies'] as List)
+                  .map((e) => e.toString())
+                  .toList()
+              : [];
+          final List<String> conditions = (decoded['health_conditions'] is List)
+              ? (decoded['health_conditions'] as List)
+                  .map((e) => e.toString())
+                  .toList()
+              : [];
+          await saveLocalProfile(
+            uid: decoded['uid']?.toString() ?? currentUidOrNull,
+            dateOfBirth: decoded['date_of_birth']?.toString(),
+            biologicalSex: decoded['biological_sex']?.toString(),
+            bloodGroup: decoded['blood_group']?.toString(),
+            phoneNumber: decoded['phone_number']?.toString(),
+            drugAllergies: allergies,
+            healthConditions: conditions,
+            morningDoseTime:
+                decoded['morning_dose_time']?.toString() ?? '08:00',
+            afternoonDoseTime:
+                decoded['afternoon_dose_time']?.toString() ?? '13:30',
+            nightDoseTime: decoded['night_dose_time']?.toString() ?? '21:00',
+            profileCompleted: completed,
+          );
+          return decoded;
+        }
+      }
+    } catch (e) {
+      debugPrint('[Sync] fetchUserProfile skipped (offline/error): $e');
+    }
+    return null;
   }
 
   /// Offline-first, best-effort sync of the authenticated user's profile to `users`.

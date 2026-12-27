@@ -274,6 +274,63 @@ class TestPhase4API(unittest.TestCase):
         self.assertEqual(me.status_code, 200)
         self.assertEqual(me.json()["full_name"], "Ananya Rao")
 
+    def test_users_profile_requires_auth(self):
+        app.dependency_overrides.pop(get_current_user, None)
+        resp = self.client.put("/users/profile", json={"profile_completed": True})
+        self.assertEqual(resp.status_code, 401)
+
+    def test_users_profile_save_and_partial_update(self):
+        self._as_user("uid-prof-1", "rohan@example.com")
+
+        full_resp = self.client.put(
+            "/users/profile",
+            json={
+                "date_of_birth": "2007-08-31",
+                "biological_sex": "Male",
+                "blood_group": "O+",
+                "phone_number": "9876543210",
+                "drug_allergies": ["Penicillin", "Sulfa drugs"],
+                "health_conditions": ["Asthma"],
+                "morning_dose_time": "07:30",
+                "afternoon_dose_time": "13:00",
+                "night_dose_time": "22:00",
+                "profile_completed": True,
+            },
+        )
+        self.assertEqual(full_resp.status_code, 200)
+        full = full_resp.json()
+        self.assertEqual(full["uid"], "uid-prof-1")
+        self.assertEqual(full["date_of_birth"], "2007-08-31")
+        self.assertEqual(full["biological_sex"], "Male")
+        self.assertEqual(full["blood_group"], "O+")
+        self.assertEqual(full["phone_number"], "9876543210")
+        self.assertEqual(full["drug_allergies"], ["Penicillin", "Sulfa drugs"])
+        self.assertEqual(full["health_conditions"], ["Asthma"])
+        self.assertEqual(full["morning_dose_time"], "07:30")
+        self.assertEqual(full["afternoon_dose_time"], "13:00")
+        self.assertEqual(full["night_dose_time"], "22:00")
+        self.assertTrue(full["profile_completed"])
+
+        # Partial update should preserve all previously saved fields
+        part_resp = self.client.put(
+            "/users/profile",
+            json={"blood_group": "AB+", "night_dose_time": "21:30"},
+        )
+        self.assertEqual(part_resp.status_code, 200)
+        part = part_resp.json()
+        self.assertEqual(part["blood_group"], "AB+")
+        self.assertEqual(part["night_dose_time"], "21:30")
+        self.assertEqual(part["date_of_birth"], "2007-08-31")
+        self.assertEqual(part["biological_sex"], "Male")
+        self.assertEqual(part["drug_allergies"], ["Penicillin", "Sulfa drugs"])
+        self.assertTrue(part["profile_completed"])
+
+        me = self.client.get("/users/me")
+        self.assertEqual(me.status_code, 200)
+        self.assertEqual(me.json()["blood_group"], "AB+")
+        self.assertEqual(me.json()["night_dose_time"], "21:30")
+        self.assertTrue(me.json()["profile_completed"])
+
 
 if __name__ == "__main__":
     unittest.main()

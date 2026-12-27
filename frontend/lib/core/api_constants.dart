@@ -12,6 +12,7 @@ class ApiConstants {
   static String get userDataEndpoint => '$baseUrl/user/data';
   static String get usersSyncEndpoint => '$baseUrl/users/sync';
   static String get usersMeEndpoint => '$baseUrl/users/me';
+  static String get usersProfileEndpoint => '$baseUrl/users/profile';
   static String get chatEndpoint => '$baseUrl/chat';
 
   static Future<void> init() async {

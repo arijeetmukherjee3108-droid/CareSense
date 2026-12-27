@@ -1,0 +1,103 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/screens/profile_edit_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  Widget buildSubject({bool isFromLogin = true}) {
+    return MaterialApp(
+      home: ProfileEditScreen(
+        isFromLogin: isFromLogin,
+        onSaved: () {},
+        nextScreenBuilder: (_) => const Scaffold(
+          body: Center(child: Text('HomeDestination')),
+        ),
+      ),
+    );
+  }
+
+  testWidgets('Step 1 navigates to Step 2 and back without old fields', (
+    tester,
+  ) async {
+    await tester.pumpWidget(buildSubject());
+    await tester.pumpAndSettle();
+
+    // Step 1 copy and absence of legacy HAM10000 / upload fields
+    expect(find.text('Step 1 of 2'), findsOneWidget);
+    expect(find.text('Tell us about you'), findsOneWidget);
+    expect(find.text('Prior Skin Diseases (HAM10000)'), findsNothing);
+    expect(find.text('Previous Medical Forms'), findsNothing);
+
+    // Select Biological sex and Blood group
+    await tester.tap(find.text('Male'));
+    await tester.tap(find.text('O+'));
+    await tester.pump();
+
+    // Advance to Step 2
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Step 2 of 2'), findsOneWidget);
+    expect(find.text('Health & daily routine'), findsOneWidget);
+    expect(find.text('Morning'), findsOneWidget);
+    expect(find.text('Afternoon'), findsOneWidget);
+    expect(find.text('Night'), findsOneWidget);
+
+    // Smart None behavior on Drug allergies
+    await tester.tap(find.text('Penicillin'));
+    await tester.pump();
+    await tester.tap(find.text('None').first);
+    await tester.pump();
+
+    // Back button returns to Step 1
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.text('Step 1 of 2'), findsOneWidget);
+  });
+
+  testWidgets('Skip for now sets profile completed and navigates to Home', (
+    tester,
+  ) async {
+    await tester.pumpWidget(buildSubject());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Skip for now'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('HomeDestination'), findsOneWidget);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('is_onboarded'), isTrue);
+  });
+
+  testWidgets('Save & Continue persists dose times and navigates to Home', (
+    tester,
+  ) async {
+    await tester.pumpWidget(buildSubject());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Female'));
+    await tester.tap(find.text('A+'));
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Penicillin'));
+    await tester.tap(find.text('Asthma'));
+    await tester.tap(find.text('Save & Continue'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('HomeDestination'), findsOneWidget);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('is_onboarded'), isTrue);
+    expect(prefs.getString('user_sex'), 'Female');
+    expect(prefs.getString('user_blood_group'), 'A+');
+    expect(prefs.getString('morning_dose_time'), '08:00');
+    expect(prefs.getString('afternoon_dose_time'), '13:30');
+    expect(prefs.getString('night_dose_time'), '21:00');
+  });
+}
