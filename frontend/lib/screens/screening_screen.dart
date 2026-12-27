@@ -5,6 +5,7 @@ import 'package:frontend/services/history_service.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:frontend/core/api_constants.dart';
+import 'history_screen.dart';
 import 'result_screen.dart';
 
 class ScreeningScreen extends StatefulWidget {
@@ -111,6 +112,18 @@ class _ScreeningScreenState extends State<ScreeningScreen> {
       backgroundColor: theme.scaffoldBackgroundColor,
       appBar: AppBar(
         title: const Text('New Screening'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.history_rounded),
+            tooltip: 'Recent Screenings',
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (context) => const HistoryScreen()),
+              );
+            },
+          ),
+        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(24.0),

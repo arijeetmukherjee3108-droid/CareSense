@@ -166,15 +166,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.edit_outlined),
-            onPressed: () {
-              Navigator.push(
+            onPressed: () async {
+              final updated = await Navigator.push<bool>(
                 context,
                 MaterialPageRoute(
                   builder: (context) => ProfileEditScreen(
+                    isEditMode: true,
                     onSaved: _loadProfileData,
                   ),
                 ),
               );
+              if (updated == true) {
+                _loadProfileData();
+              }
             },
             tooltip: 'Edit Profile',
           ),
@@ -236,6 +240,65 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     style: TextStyle(fontSize: 14, color: subTextColor),
                   ),
                 ],
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // Health Profile & Routine (Edit Mode)
+            Container(
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFFFF),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: ListTile(
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                leading: Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF1F2),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.monitor_heart_rounded,
+                    color: Color(0xFFE11D48),
+                    size: 22,
+                  ),
+                ),
+                title: const Text(
+                  'Health Profile',
+                  style: TextStyle(
+                    color: Color(0xFF0F172A),
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: const Text(
+                  'Personal details, allergies & health conditions',
+                  style: TextStyle(
+                    color: Color(0xFF64748B),
+                    fontSize: 12.5,
+                  ),
+                ),
+                trailing: const Icon(
+                  Icons.chevron_right_rounded,
+                  color: Color(0xFF64748B),
+                ),
+                onTap: () async {
+                  final updated = await Navigator.push<bool>(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const ProfileEditScreen(
+                        isEditMode: true,
+                      ),
+                    ),
+                  );
+                  if (updated == true) {
+                    _loadProfileData();
+                  }
+                },
               ),
             ),
             const SizedBox(height: 16),

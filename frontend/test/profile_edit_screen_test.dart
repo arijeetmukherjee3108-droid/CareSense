@@ -44,10 +44,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Step 2 of 2'), findsOneWidget);
-    expect(find.text('Health & daily routine'), findsOneWidget);
-    expect(find.text('Morning'), findsOneWidget);
-    expect(find.text('Afternoon'), findsOneWidget);
-    expect(find.text('Night'), findsOneWidget);
+    expect(find.text('Health background'), findsOneWidget);
+    expect(find.text('Default dose times'), findsNothing);
+    expect(find.text('Morning'), findsNothing);
+    expect(find.text('Afternoon'), findsNothing);
+    expect(find.text('Night'), findsNothing);
 
     // Smart None behavior on Drug allergies
     await tester.tap(find.text('Penicillin'));
@@ -99,5 +100,77 @@ void main() {
     expect(prefs.getString('morning_dose_time'), '08:00');
     expect(prefs.getString('afternoon_dose_time'), '13:30');
     expect(prefs.getString('night_dose_time'), '21:00');
+  });
+
+  testWidgets(
+      'Edit mode pre-fills saved profile including custom chips and pops true on Save Changes',
+      (tester) async {
+    bool? poppedResult;
+    final sampleProfile = {
+      'date_of_birth': '2007-08-31',
+      'biological_sex': 'Male',
+      'blood_group': 'B+',
+      'phone_number': '9876543210',
+      'drug_allergies': ['Penicillin', 'Latex'],
+      'health_conditions': ['Migraine'],
+      'morning_dose_time': '07:15',
+      'afternoon_dose_time': '14:00',
+      'night_dose_time': '22:30',
+      'profile_completed': true,
+    };
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () async {
+                  poppedResult = await Navigator.push<bool>(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => ProfileEditScreen(
+                        isEditMode: true,
+                        initialProfile: sampleProfile,
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('OpenEdit'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('OpenEdit'));
+    await tester.pumpAndSettle();
+
+    // Edit mode header: no Skip for now, Back arrow visible on Step 1
+    expect(find.text('Skip for now'), findsNothing);
+    expect(find.byTooltip('Back'), findsOneWidget);
+
+    // Step 1 pre-filled values
+    expect(find.text('Aug 31, 2007'), findsOneWidget);
+    expect(find.text('9876543210'), findsOneWidget);
+
+    // Advance to Step 2
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+
+    // Custom chips dynamically added and dose-time cards removed from Step 2
+    expect(find.text('Health background'), findsOneWidget);
+    expect(find.text('Latex'), findsOneWidget);
+    expect(find.text('Migraine'), findsOneWidget);
+    expect(find.text('Default dose times'), findsNothing);
+    expect(find.text('Save Changes'), findsOneWidget);
+
+    // Saving pops with true and shows confirmation snackbar
+    await tester.tap(find.text('Save Changes'));
+    await tester.pumpAndSettle();
+
+    expect(poppedResult, isTrue);
+    expect(find.text('OpenEdit'), findsOneWidget);
   });
 }

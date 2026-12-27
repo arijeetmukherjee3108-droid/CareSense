@@ -361,6 +361,9 @@ class SyncService {
   static String profileCompletedKey(String? uid) =>
       (uid != null && uid.isNotEmpty) ? 'profile_completed_$uid' : 'is_onboarded';
 
+  static String profileCacheKey(String? uid) =>
+      (uid != null && uid.isNotEmpty) ? 'user_profile_$uid' : 'user_profile_local';
+
   static String? get currentUidOrNull {
     try {
       return FirebaseAuth.instance.currentUser?.uid;
@@ -377,6 +380,57 @@ class SyncService {
       if (perUser != null) return perUser;
     }
     return prefs.getBool('is_onboarded') ?? false;
+  }
+
+  static List<String> _decodeStringList(String? raw) {
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  /// Loads cached profile fields for the active [uid], falling back to legacy keys.
+  static Future<Map<String, dynamic>> loadLocalProfile({String? uid}) async {
+    final prefs = await SharedPreferences.getInstance();
+    final effectiveUid = uid ?? currentUidOrNull;
+
+    final cachedJson = prefs.getString(profileCacheKey(effectiveUid));
+    if (cachedJson != null && cachedJson.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(cachedJson);
+        if (decoded is Map<String, dynamic>) {
+          return decoded;
+        }
+      } catch (_) {}
+    }
+
+    final bool completed = effectiveUid != null && effectiveUid.isNotEmpty
+        ? (prefs.getBool(profileCompletedKey(effectiveUid)) ??
+            prefs.getBool('is_onboarded') ??
+            false)
+        : (prefs.getBool('is_onboarded') ?? false);
+
+    return {
+      'date_of_birth': prefs.getString('user_dob'),
+      'biological_sex': prefs.getString('user_sex'),
+      'blood_group': prefs.getString('user_blood_group'),
+      'phone_number': prefs.getString('user_phone'),
+      'drug_allergies':
+          _decodeStringList(prefs.getString('user_drug_allergies')),
+      'health_conditions':
+          _decodeStringList(prefs.getString('user_health_conditions')),
+      'morning_dose_time': prefs.getString('morning_dose_time') ?? '08:00',
+      'afternoon_dose_time': prefs.getString('afternoon_dose_time') ?? '13:30',
+      'night_dose_time': prefs.getString('night_dose_time') ?? '21:00',
+      'profile_completed': completed,
+    };
   }
 
   static Future<void> saveLocalProfile({
@@ -424,6 +478,23 @@ class SyncService {
     if (effectiveUid != null && effectiveUid.isNotEmpty) {
       await prefs.setBool(profileCompletedKey(effectiveUid), profileCompleted);
     }
+
+    // Also persist a cohesive per-user JSON snapshot for instant offline pre-fill.
+    final snapshot = <String, dynamic>{
+      'date_of_birth': dateOfBirth ?? prefs.getString('user_dob'),
+      'biological_sex': biologicalSex ?? prefs.getString('user_sex'),
+      'blood_group': bloodGroup ?? prefs.getString('user_blood_group'),
+      'phone_number': phoneNumber ?? prefs.getString('user_phone'),
+      'drug_allergies':
+          drugAllergies ?? _decodeStringList(prefs.getString('user_drug_allergies')),
+      'health_conditions': healthConditions ??
+          _decodeStringList(prefs.getString('user_health_conditions')),
+      'morning_dose_time': morningDoseTime,
+      'afternoon_dose_time': afternoonDoseTime,
+      'night_dose_time': nightDoseTime,
+      'profile_completed': profileCompleted,
+    };
+    await prefs.setString(profileCacheKey(effectiveUid), jsonEncode(snapshot));
   }
 
   /// Offline-first `PUT /users/profile` update. Never throws so UI isn't blocked.

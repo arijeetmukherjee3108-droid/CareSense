@@ -1,22 +1,24 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:frontend/services/sync_service.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'home_screen.dart';
 
 class ProfileEditScreen extends StatefulWidget {
-  final VoidCallback onSaved;
+  final VoidCallback? onSaved;
   final bool isFromLogin;
+  final bool isEditMode;
+  final Map<String, dynamic>? initialProfile;
   final WidgetBuilder? nextScreenBuilder;
 
   const ProfileEditScreen({
     super.key,
-    required this.onSaved,
+    this.onSaved,
     this.isFromLogin = false,
+    this.isEditMode = false,
+    this.initialProfile,
     this.nextScreenBuilder,
   });
 
@@ -65,6 +67,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
 
   int _currentStep = 0;
   bool _isLoading = true;
+  bool _isRemoteSyncing = false;
   bool _isSaving = false;
 
   // Step 1 fields
@@ -77,10 +80,6 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
   final Set<String> _selectedAllergies = {};
   final List<String> _conditionOptions = List<String>.from(_defaultConditions);
   final Set<String> _selectedConditions = {};
-
-  TimeOfDay _morningTime = const TimeOfDay(hour: 8, minute: 0);
-  TimeOfDay _afternoonTime = const TimeOfDay(hour: 13, minute: 30);
-  TimeOfDay _nightTime = const TimeOfDay(hour: 21, minute: 0);
 
   @override
   void initState() {
@@ -95,30 +94,10 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     super.dispose();
   }
 
-  TimeOfDay _parseTimeOfDay(String? raw, TimeOfDay fallback) {
-    if (raw == null || !raw.contains(':')) return fallback;
-    final parts = raw.split(':');
-    final h = int.tryParse(parts[0]);
-    final m = int.tryParse(parts[1]);
-    if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) {
-      return fallback;
-    }
-    return TimeOfDay(hour: h, minute: m);
-  }
-
-  String _formatTime24(TimeOfDay t) =>
-      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-
   static const List<String> _monthNames = [
     'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
     'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
   ];
-
-  String _formatTime12(TimeOfDay t) {
-    final hour12 = t.hourOfPeriod == 0 ? 12 : t.hourOfPeriod;
-    final period = t.period == DayPeriod.am ? 'AM' : 'PM';
-    return '${hour12.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')} $period';
-  }
 
   String _formatDateIso(DateTime d) =>
       '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -136,59 +115,96 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     return age < 0 ? 0 : age;
   }
 
+  void _applyProfileMap(
+    Map<String, dynamic> data, {
+    required bool selectNoneWhenEmpty,
+  }) {
+    final dobStr = data['date_of_birth']?.toString();
+    if (dobStr != null && dobStr.isNotEmpty) {
+      final parsed = DateTime.tryParse(dobStr);
+      if (parsed != null) _dateOfBirth = parsed;
+    }
+
+    final sexStr = data['biological_sex']?.toString();
+    if (sexStr != null && sexStr.isNotEmpty) {
+      _biologicalSex = sexStr;
+    }
+
+    final bloodStr = data['blood_group']?.toString();
+    if (bloodStr != null && bloodStr.isNotEmpty) {
+      _bloodGroup = bloodStr;
+    }
+
+    final phoneStr = data['phone_number']?.toString();
+    if (phoneStr != null) {
+      _phoneController.text = phoneStr;
+    }
+
+    void hydrateMultiSelect(
+      dynamic rawList,
+      List<String> options,
+      Set<String> target,
+    ) {
+      target.clear();
+      if (rawList is List) {
+        for (final item in rawList) {
+          final label = item.toString().trim();
+          if (label.isEmpty || label.toLowerCase() == 'none') continue;
+          if (!options.any((e) => e.toLowerCase() == label.toLowerCase())) {
+            options.add(label);
+          }
+          final canonical = options.firstWhere(
+            (e) => e.toLowerCase() == label.toLowerCase(),
+            orElse: () => label,
+          );
+          target.add(canonical);
+        }
+      }
+      if (target.isEmpty && selectNoneWhenEmpty) {
+        target.add('None');
+      }
+    }
+
+    hydrateMultiSelect(
+      data['drug_allergies'],
+      _allergyOptions,
+      _selectedAllergies,
+    );
+    hydrateMultiSelect(
+      data['health_conditions'],
+      _conditionOptions,
+      _selectedConditions,
+    );
+  }
+
   Future<void> _loadProfileData() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final dobStr = prefs.getString('user_dob');
-      if (dobStr != null && dobStr.isNotEmpty) {
-        _dateOfBirth = DateTime.tryParse(dobStr);
-      }
-      _biologicalSex = prefs.getString('user_sex');
-      _bloodGroup = prefs.getString('user_blood_group');
-      _phoneController.text = prefs.getString('user_phone') ?? '';
+    // 1. Immediately hydrate from initialProfile or local cache (zero blank flash).
+    if (widget.initialProfile != null) {
+      _applyProfileMap(
+        widget.initialProfile!,
+        selectNoneWhenEmpty: widget.isEditMode,
+      );
+      if (mounted) setState(() => _isLoading = false);
+    } else {
+      try {
+        final localData = await SyncService.loadLocalProfile();
+        _applyProfileMap(localData, selectNoneWhenEmpty: widget.isEditMode);
+      } catch (_) {}
+      if (mounted) setState(() => _isLoading = false);
+    }
 
-      final allergiesJson = prefs.getString('user_drug_allergies');
-      if (allergiesJson != null) {
-        final decoded = jsonDecode(allergiesJson);
-        if (decoded is List) {
-          for (final item in decoded) {
-            final label = item.toString().trim();
-            if (label.isEmpty) continue;
-            if (!_allergyOptions.contains(label)) _allergyOptions.add(label);
-            _selectedAllergies.add(label);
+    // 2. In edit mode, fetch latest record from Neon in parallel and refresh fields.
+    if (widget.isEditMode) {
+      if (mounted) setState(() => _isRemoteSyncing = true);
+      final remote = await SyncService.fetchUserProfile();
+      if (mounted) {
+        setState(() {
+          if (remote != null) {
+            _applyProfileMap(remote, selectNoneWhenEmpty: true);
           }
-        }
+          _isRemoteSyncing = false;
+        });
       }
-
-      final conditionsJson = prefs.getString('user_health_conditions');
-      if (conditionsJson != null) {
-        final decoded = jsonDecode(conditionsJson);
-        if (decoded is List) {
-          for (final item in decoded) {
-            final label = item.toString().trim();
-            if (label.isEmpty) continue;
-            if (!_conditionOptions.contains(label)) _conditionOptions.add(label);
-            _selectedConditions.add(label);
-          }
-        }
-      }
-
-      _morningTime = _parseTimeOfDay(
-        prefs.getString('morning_dose_time'),
-        _morningTime,
-      );
-      _afternoonTime = _parseTimeOfDay(
-        prefs.getString('afternoon_dose_time'),
-        _afternoonTime,
-      );
-      _nightTime = _parseTimeOfDay(
-        prefs.getString('night_dose_time'),
-        _nightTime,
-      );
-    } catch (_) {}
-
-    if (mounted) {
-      setState(() => _isLoading = false);
     }
   }
 
@@ -205,14 +221,26 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
   void _handleBack() {
     if (_currentStep > 0) {
       _goToStep(_currentStep - 1);
-    } else if (!widget.isFromLogin && Navigator.canPop(context)) {
+    } else if ((widget.isEditMode || !widget.isFromLogin) &&
+        Navigator.canPop(context)) {
       Navigator.pop(context);
     }
   }
 
-  void _navigateToNext() {
+  void _navigateToNext({bool savedChanges = false}) {
     if (!mounted) return;
-    widget.onSaved();
+    widget.onSaved?.call();
+    if (widget.isEditMode) {
+      if (savedChanges) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Health profile updated')),
+        );
+        Navigator.of(context).pop(true);
+      } else {
+        Navigator.of(context).pop();
+      }
+      return;
+    }
     if (widget.isFromLogin) {
       final builder =
           widget.nextScreenBuilder ?? (_) => const HomeScreen();
@@ -221,16 +249,17 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
         MaterialPageRoute(builder: builder),
       );
     } else {
-      Navigator.pop(context);
+      Navigator.pop(context, savedChanges ? true : null);
     }
   }
 
   Future<void> _skipForNow() async {
     HapticFeedback.lightImpact();
+    final existing = await SyncService.loadLocalProfile();
     await SyncService.saveLocalProfile(
-      morningDoseTime: _formatTime24(_morningTime),
-      afternoonDoseTime: _formatTime24(_afternoonTime),
-      nightDoseTime: _formatTime24(_nightTime),
+      morningDoseTime: existing['morning_dose_time']?.toString() ?? '08:00',
+      afternoonDoseTime: existing['afternoon_dose_time']?.toString() ?? '13:30',
+      nightDoseTime: existing['night_dose_time']?.toString() ?? '21:00',
       profileCompleted: true,
     );
     unawaited(SyncService.saveUserProfile({'profile_completed': true}));
@@ -249,9 +278,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     final conditions = _selectedConditions
         .where((e) => e.toLowerCase() != 'none')
         .toList();
-    final morningStr = _formatTime24(_morningTime);
-    final afternoonStr = _formatTime24(_afternoonTime);
-    final nightStr = _formatTime24(_nightTime);
+    final existing = await SyncService.loadLocalProfile();
 
     await SyncService.saveLocalProfile(
       dateOfBirth: dobIso,
@@ -260,12 +287,13 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
       phoneNumber: phone,
       drugAllergies: allergies,
       healthConditions: conditions,
-      morningDoseTime: morningStr,
-      afternoonDoseTime: afternoonStr,
-      nightDoseTime: nightStr,
+      morningDoseTime: existing['morning_dose_time']?.toString() ?? '08:00',
+      afternoonDoseTime: existing['afternoon_dose_time']?.toString() ?? '13:30',
+      nightDoseTime: existing['night_dose_time']?.toString() ?? '21:00',
       profileCompleted: true,
     );
 
+    // Omit dose time fields so existing backend dose-time settings are preserved.
     final payload = <String, dynamic>{
       'date_of_birth': dobIso,
       'biological_sex': _biologicalSex,
@@ -273,9 +301,6 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
       'phone_number': phone.isEmpty ? null : phone,
       'drug_allergies': allergies,
       'health_conditions': conditions,
-      'morning_dose_time': morningStr,
-      'afternoon_dose_time': afternoonStr,
-      'night_dose_time': nightStr,
       'profile_completed': true,
     };
 
@@ -283,7 +308,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     await SyncService.saveUserProfile(payload);
 
     if (mounted) setState(() => _isSaving = false);
-    _navigateToNext();
+    _navigateToNext(savedChanges: true);
   }
 
   Future<void> _pickDateOfBirth() async {
@@ -311,33 +336,6 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     if (picked != null && mounted) {
       HapticFeedback.selectionClick();
       setState(() => _dateOfBirth = picked);
-    }
-  }
-
-  Future<void> _pickDoseTime({
-    required TimeOfDay current,
-    required ValueChanged<TimeOfDay> onSelected,
-  }) async {
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: current,
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.light(
-              primary: _coral,
-              onPrimary: Colors.white,
-              surface: _bgWhite,
-              onSurface: _navy,
-            ),
-          ),
-          child: child!,
-        );
-      },
-    );
-    if (picked != null && mounted) {
-      HapticFeedback.selectionClick();
-      setState(() => onSelected(picked));
     }
   }
 
@@ -443,7 +441,9 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
   }
 
   Widget _buildHeader() {
-    final bool showBack = _currentStep > 0 || !widget.isFromLogin;
+    final bool showBack =
+        _currentStep > 0 || widget.isEditMode || !widget.isFromLogin;
+    final bool showSkip = !widget.isEditMode && widget.isFromLogin;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
       child: Column(
@@ -483,7 +483,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                   width: 84,
                   child: Align(
                     alignment: Alignment.centerRight,
-                    child: widget.isFromLogin
+                    child: showSkip
                         ? TextButton(
                             onPressed: _isSaving ? null : _skipForNow,
                             style: TextButton.styleFrom(
@@ -501,7 +501,19 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                               ),
                             ),
                           )
-                        : const SizedBox.shrink(),
+                        : (_isRemoteSyncing
+                            ? const Padding(
+                                padding: EdgeInsets.only(right: 12),
+                                child: SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: _coral,
+                                  ),
+                                ),
+                              )
+                            : const SizedBox.shrink()),
                   ),
                 ),
               ],
@@ -772,7 +784,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Health & daily routine',
+                  'Health background',
                   style: TextStyle(
                     color: _navy,
                     fontSize: 26,
@@ -782,7 +794,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Flags allergy conflicts and sets your default reminder times.',
+                  'Helps CareSense flag drug interactions and tailor AI insights.',
                   style: TextStyle(color: _mutedSlate, fontSize: 14.5),
                 ),
                 const SizedBox(height: 28),
@@ -839,40 +851,6 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 26),
-
-                // Default Dose Times
-                const _SectionLabel('Default dose times'),
-                const SizedBox(height: 10),
-                _DoseTimeCard(
-                  icon: Icons.wb_sunny_outlined,
-                  label: 'Morning',
-                  timeText: _formatTime12(_morningTime),
-                  onTap: () => _pickDoseTime(
-                    current: _morningTime,
-                    onSelected: (t) => _morningTime = t,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _DoseTimeCard(
-                  icon: Icons.light_mode_outlined,
-                  label: 'Afternoon',
-                  timeText: _formatTime12(_afternoonTime),
-                  onTap: () => _pickDoseTime(
-                    current: _afternoonTime,
-                    onSelected: (t) => _afternoonTime = t,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _DoseTimeCard(
-                  icon: Icons.nights_stay_outlined,
-                  label: 'Night',
-                  timeText: _formatTime12(_nightTime),
-                  onTap: () => _pickDoseTime(
-                    current: _nightTime,
-                    onSelected: (t) => _nightTime = t,
-                  ),
-                ),
               ],
             ),
           ),
@@ -882,7 +860,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(24, 10, 24, 16),
             child: _TactileCoralButton(
-              label: 'Save & Continue',
+              label: widget.isEditMode ? 'Save Changes' : 'Save & Continue',
               isLoading: _isSaving,
               onPressed: _saveAndContinue,
             ),
@@ -1033,76 +1011,6 @@ class _AddCustomChip extends StatelessWidget {
                 color: Color(0xFF0F172A),
                 fontSize: 13.5,
                 fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _DoseTimeCard extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String timeText;
-  final VoidCallback onTap;
-
-  const _DoseTimeCard({
-    required this.icon,
-    required this.label,
-    required this.timeText,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: const Color(0xFFFFFFFF),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: const Color(0xFFE2E8F0)),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                color: const Color(0xFFFFF1F2),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(icon, size: 20, color: const Color(0xFFE11D48)),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                label,
-                style: const TextStyle(
-                  color: Color(0xFF0F172A),
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF8FAFC),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-              ),
-              child: Text(
-                timeText,
-                style: const TextStyle(
-                  color: Color(0xFF0F172A),
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                ),
               ),
             ),
           ],
