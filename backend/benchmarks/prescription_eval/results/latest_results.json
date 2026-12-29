@@ -1,0 +1,1909 @@
+{
+  "generated_at": "2026-12-29T05:38:39.114716+00:00",
+  "mode": "full",
+  "tier": "all",
+  "overall": {
+    "samples": 15,
+    "tp": 37,
+    "fp": 0,
+    "fn": 0,
+    "cer_mean": 0.2519,
+    "wer_mean": 0.2629,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "strict_exact_match_rate": 0.8667,
+    "field_accuracy": {
+      "name": 0.973,
+      "dosage": 0.9459,
+      "frequency": 1.0,
+      "timing": 1.0,
+      "duration": 0.973
+    },
+    "high_risk_field_error_rate": 0.0541,
+    "hallucination_rate": 0.0,
+    "latency_total": {
+      "mean_ms": 4719.18,
+      "p50_ms": 3951.6,
+      "p95_ms": 8492.7
+    },
+    "latency_ocr": {
+      "mean_ms": 319.73,
+      "p50_ms": 311.4,
+      "p95_ms": 401.81
+    },
+    "latency_llm": {
+      "mean_ms": 4398.92,
+      "p50_ms": 3668.71,
+      "p95_ms": 8130.89
+    }
+  },
+  "by_tier": {
+    "clean": {
+      "samples": 5,
+      "tp": 14,
+      "fp": 0,
+      "fn": 0,
+      "cer_mean": 0.0027,
+      "wer_mean": 0.0212,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "strict_exact_match_rate": 1.0,
+      "field_accuracy": {
+        "name": 1.0,
+        "dosage": 1.0,
+        "frequency": 1.0,
+        "timing": 1.0,
+        "duration": 1.0
+      },
+      "high_risk_field_error_rate": 0.0,
+      "hallucination_rate": 0.0,
+      "latency_total": {
+        "mean_ms": 4424.19,
+        "p50_ms": 3951.6,
+        "p95_ms": 6478.77
+      },
+      "latency_ocr": {
+        "mean_ms": 343.25,
+        "p50_ms": 313.07,
+        "p95_ms": 452.18
+      },
+      "latency_llm": {
+        "mean_ms": 4080.43,
+        "p50_ms": 3668.71,
+        "p95_ms": 6029.09
+      }
+    },
+    "degraded": {
+      "samples": 5,
+      "tp": 12,
+      "fp": 0,
+      "fn": 0,
+      "cer_mean": 0.652,
+      "wer_mean": 0.6657,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "strict_exact_match_rate": 0.8,
+      "field_accuracy": {
+        "name": 1.0,
+        "dosage": 0.8333,
+        "frequency": 1.0,
+        "timing": 1.0,
+        "duration": 0.9167
+      },
+      "high_risk_field_error_rate": 0.1667,
+      "hallucination_rate": 0.0,
+      "latency_total": {
+        "mean_ms": 4877.96,
+        "p50_ms": 5285.99,
+        "p95_ms": 6958.0
+      },
+      "latency_ocr": {
+        "mean_ms": 301.97,
+        "p50_ms": 273.08,
+        "p95_ms": 363.27
+      },
+      "latency_llm": {
+        "mean_ms": 4575.36,
+        "p50_ms": 5012.27,
+        "p95_ms": 6627.01
+      }
+    },
+    "edge_cases": {
+      "samples": 5,
+      "tp": 11,
+      "fp": 0,
+      "fn": 0,
+      "cer_mean": 0.1012,
+      "wer_mean": 0.102,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "strict_exact_match_rate": 0.8,
+      "field_accuracy": {
+        "name": 0.9091,
+        "dosage": 1.0,
+        "frequency": 1.0,
+        "timing": 1.0,
+        "duration": 1.0
+      },
+      "high_risk_field_error_rate": 0.0,
+      "hallucination_rate": 0.0,
+      "latency_total": {
+        "mean_ms": 4855.4,
+        "p50_ms": 2754.43,
+        "p95_ms": 10392.08
+      },
+      "latency_ocr": {
+        "mean_ms": 313.97,
+        "p50_ms": 311.4,
+        "p95_ms": 334.22
+      },
+      "latency_llm": {
+        "mean_ms": 4540.96,
+        "p50_ms": 2442.48,
+        "p95_ms": 10076.24
+      }
+    }
+  },
+  "samples": [
+    {
+      "id": "clean_01",
+      "tier": "clean",
+      "error": null,
+      "cer": 0.0038,
+      "wer": 0.04,
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "strict_exact_match": true,
+      "matched_count": 2,
+      "field_correct": {
+        "name": 2,
+        "dosage": 2,
+        "frequency": 2,
+        "timing": 2,
+        "duration": 2
+      },
+      "high_risk_errors": 0,
+      "hallucinations": 0,
+      "latency": {
+        "ocr_ms": 308.96,
+        "llm_ms": 3458.15,
+        "total_ms": 3767.7
+      },
+      "ground_truth_meds": [
+        {
+          "name": "Paracetamol",
+          "dosage": "500 mg",
+          "frequency_raw": "1-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 5
+        },
+        {
+          "name": "Cetirizine",
+          "dosage": "10 mg",
+          "frequency_raw": "HS",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "night": "1"
+          },
+          "meal_timing": "any",
+          "duration_days": 7
+        }
+      ],
+      "predicted_meds": [
+        {
+          "id": "d92ca34d-bac0-42f6-add1-f15ef7cb8d89",
+          "name": "Paracetamol",
+          "dosage": "500 mg",
+          "frequency_raw": "1-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 5,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        },
+        {
+          "id": "c43e0a41-5c76-4bed-b53a-2afdf99c4e33",
+          "name": "Cetirizine",
+          "dosage": "10 mg",
+          "frequency_raw": "HS",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "night": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "any",
+          "duration_days": 7,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        }
+      ],
+      "ocr_text": "Shanti Care Clinic\nDr. Kavita Deshmukh, MBBS, MD Reg: MCI-48210\n\nPatient: Rohan Kulkarni Age/Sex: 34Y /M\nDate: 12 Dec 2026\n\nRx\n\n1. Tab. Paracetamol 500 mg 1-0-1 after food for 5 days\n\n2. Tab. Cetirizine 10 mg HS for 7 days\n\nFollow up after 5 days if symptoms persist.",
+      "error_notes": [],
+      "model_used": "gemini-3.5-flash-lite"
+    },
+    {
+      "id": "clean_02",
+      "tier": "clean",
+      "error": null,
+      "cer": 0.0068,
+      "wer": 0.0364,
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "strict_exact_match": true,
+      "matched_count": 3,
+      "field_correct": {
+        "name": 3,
+        "dosage": 3,
+        "frequency": 3,
+        "timing": 3,
+        "duration": 3
+      },
+      "high_risk_errors": 0,
+      "hallucinations": 0,
+      "latency": {
+        "ocr_ms": 483.07,
+        "llm_ms": 6573.94,
+        "total_ms": 7057.67
+      },
+      "ground_truth_meds": [
+        {
+          "name": "Pantoprazole",
+          "dosage": "40 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": 14
+        },
+        {
+          "name": "Domperidone",
+          "dosage": "10 mg",
+          "frequency_raw": "BD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": 7
+        },
+        {
+          "name": "Ibuprofen",
+          "dosage": "400 mg",
+          "frequency_raw": "SOS",
+          "schedule_type": "as_needed",
+          "slot_doses": {},
+          "meal_timing": "after_meal",
+          "duration_days": null
+        }
+      ],
+      "predicted_meds": [
+        {
+          "id": "19b991bd-b247-4629-8b2b-3c6da0ab76cd",
+          "name": "Pantoprazole",
+          "dosage": "40 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": 14,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        },
+        {
+          "id": "559b6c74-57b1-4008-a9bf-5fbf162789bf",
+          "name": "Domperidone",
+          "dosage": "10 mg",
+          "frequency_raw": "BD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": 7,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        },
+        {
+          "id": "c4f211e9-1853-41e2-8077-9d1c32819972",
+          "name": "Ibuprofen",
+          "dosage": "400 mg",
+          "frequency_raw": "SOS",
+          "schedule_type": "as_needed",
+          "slot_doses": {},
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": null,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        }
+      ],
+      "ocr_text": "Sunrise Polyclinic\nDr. Arvind Nair, MBBS Reg: KMC-31904.\n\nPatient: Meera lyer Age/Sex: 42Y / F\nDate: 14 Dec 2026\n\nRx\n\n1. Cap. Pantoprazole 40 mg OD before breakfast for 14 days\n2. Tab. Domperidone 10 mg BD before food for 7 days\n\n3. Tab. Ibuprofen 400 mg SOS after food\n\nDrink plenty of warm water.",
+      "error_notes": [],
+      "model_used": "gemini-3.5-flash-lite"
+    },
+    {
+      "id": "clean_03",
+      "tier": "clean",
+      "error": null,
+      "cer": 0.0,
+      "wer": 0.0,
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "strict_exact_match": true,
+      "matched_count": 3,
+      "field_correct": {
+        "name": 3,
+        "dosage": 3,
+        "frequency": 3,
+        "timing": 3,
+        "duration": 3
+      },
+      "high_risk_errors": 0,
+      "hallucinations": 0,
+      "latency": {
+        "ocr_ms": 328.64,
+        "llm_ms": 2851.68,
+        "total_ms": 3180.81
+      },
+      "ground_truth_meds": [
+        {
+          "name": "Amoxicillin",
+          "dosage": "500 mg",
+          "frequency_raw": "TDS",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "afternoon": "1",
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 5
+        },
+        {
+          "name": "Montelukast",
+          "dosage": "10 mg",
+          "frequency_raw": "0-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 10
+        },
+        {
+          "name": "B-Complex",
+          "dosage": "100 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 14
+        }
+      ],
+      "predicted_meds": [
+        {
+          "id": "c38ea127-b8d9-4c72-bbc2-27c439ff1311",
+          "name": "Amoxicillin",
+          "dosage": "500 mg",
+          "frequency_raw": "TDS",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "afternoon": "1",
+            "night": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 5,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        },
+        {
+          "id": "4463e7a9-f69f-4fd4-9b50-fcf95ca21011",
+          "name": "Montelukast",
+          "dosage": "10 mg",
+          "frequency_raw": "0-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "night": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 10,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        },
+        {
+          "id": "d2a73169-dae2-4245-93f7-27e1e2cf1b9b",
+          "name": "B-Complex",
+          "dosage": "100 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 14,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        }
+      ],
+      "ocr_text": "Arogya Family Health Centre\n\nDr. Sameer Joshi, MBBS, DNB Reg: DMC-77451\n\nPatient: Ananya Verma Age/Sex: 29Y / F\nDate: 15 Dec 2026\n\nRx\n\n1. Tab. Amoxicillin 500 mg TDS after food for 5 days\n2. Tab. Montelukast 10 mg 0-0-1 after food for 10 days\n\n3. Cap. B-Complex 100 mg OD after food for 14 days\n\nComplete full antibiotic course.",
+      "error_notes": [],
+      "model_used": "gemini-3.5-flash-lite"
+    },
+    {
+      "id": "clean_04",
+      "tier": "clean",
+      "error": null,
+      "cer": 0.0028,
+      "wer": 0.0294,
+      "tp": 4,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "strict_exact_match": true,
+      "matched_count": 4,
+      "field_correct": {
+        "name": 4,
+        "dosage": 4,
+        "frequency": 4,
+        "timing": 4,
+        "duration": 4
+      },
+      "high_risk_errors": 0,
+      "hallucinations": 0,
+      "latency": {
+        "ocr_ms": 313.07,
+        "llm_ms": 3849.68,
+        "total_ms": 4163.19
+      },
+      "ground_truth_meds": [
+        {
+          "name": "Telmisartan",
+          "dosage": "40 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 30
+        },
+        {
+          "name": "Metformin",
+          "dosage": "500 mg",
+          "frequency_raw": "BD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 30
+        },
+        {
+          "name": "Atorvastatin",
+          "dosage": "10 mg",
+          "frequency_raw": "0-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "night": "1"
+          },
+          "meal_timing": "any",
+          "duration_days": 30
+        },
+        {
+          "name": "Aspirin",
+          "dosage": "75 mg",
+          "frequency_raw": "1-0-0",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 30
+        }
+      ],
+      "predicted_meds": [
+        {
+          "id": "68f50715-1241-4778-b617-1ec6c6b07b98",
+          "name": "Telmisartan",
+          "dosage": "40 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 30,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        },
+        {
+          "id": "f9a76096-10d4-40de-a018-848fe7a7a9a2",
+          "name": "Metformin",
+          "dosage": "500 mg",
+          "frequency_raw": "BD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 30,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        },
+        {
+          "id": "091d4e52-456e-4ac5-81ce-b2bf9e4e435a",
+          "name": "Atorvastatin",
+          "dosage": "10 mg",
+          "frequency_raw": "0-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "night": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "any",
+          "duration_days": 30,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        },
+        {
+          "id": "7364d2d5-7e00-42a1-b0ad-f80e8a6e189e",
+          "name": "Aspirin",
+          "dosage": "75 mg",
+          "frequency_raw": "1-0-0",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 30,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        }
+      ],
+      "ocr_text": "Navjeevan Medical Centre\nDr. Priya Menon, MBBS, MD Reg: TMC-60329\n\nPatient: Suresh Patil Age/Sex: 55Y /M\nDate: 18 Dec 2026\n\nRx\n\n1. Tab. Telmisartan 40 mg OD after breakfast for 30 days\n2. Tab. Metformin 500 mg BD after food for 30 days\n3. Tab. Atorvastatin 10 mg 0-0-1 for 30 days\n\n4. Tab. Aspirin 75 mg 1-0-0 after food for 30 days\n\nMonitor blood pressure weekly.",
+      "error_notes": [],
+      "model_used": "gemini-3.5-flash-lite"
+    },
+    {
+      "id": "clean_05",
+      "tier": "clean",
+      "error": null,
+      "cer": 0.0,
+      "wer": 0.0,
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "strict_exact_match": true,
+      "matched_count": 2,
+      "field_correct": {
+        "name": 2,
+        "dosage": 2,
+        "frequency": 2,
+        "timing": 2,
+        "duration": 2
+      },
+      "high_risk_errors": 0,
+      "hallucinations": 0,
+      "latency": {
+        "ocr_ms": 282.49,
+        "llm_ms": 3668.71,
+        "total_ms": 3951.6
+      },
+      "ground_truth_meds": [
+        {
+          "name": "Azithromycin",
+          "dosage": "500 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 3
+        },
+        {
+          "name": "Levocetirizine",
+          "dosage": "5 mg",
+          "frequency_raw": "HS",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "night": "1"
+          },
+          "meal_timing": "any",
+          "duration_days": 5
+        }
+      ],
+      "predicted_meds": [
+        {
+          "id": "e36c9b2f-d966-457c-b358-4a308841f266",
+          "name": "Azithromycin",
+          "dosage": "500 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 3,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        },
+        {
+          "id": "6a7581c5-6d51-40d1-8acb-83f095751cd9",
+          "name": "Levocetirizine",
+          "dosage": "5 mg",
+          "frequency_raw": "HS",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "night": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "any",
+          "duration_days": 5,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        }
+      ],
+      "ocr_text": "Greenleaf Clinic\nDr. Nikhil Bansal, MBBS Reg: PMC-90218\n\nPatient: Deepa Chatterjee Age/Sex: 38Y / F\nDate: 20 Dec 2026\n\nRx\n\n1. Tab. Azithromycin 500 mg OD after food for 3 days\n\n2. Tab. Levocetirizine 5 mg HS for 5 days\n\nAvoid cold beverages for 3 days.",
+      "error_notes": [],
+      "model_used": "gemini-3.5-flash-lite"
+    },
+    {
+      "id": "degraded_01",
+      "tier": "degraded",
+      "error": null,
+      "cer": 1.0,
+      "wer": 1.0,
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "strict_exact_match": true,
+      "matched_count": 2,
+      "field_correct": {
+        "name": 2,
+        "dosage": 2,
+        "frequency": 2,
+        "timing": 2,
+        "duration": 2
+      },
+      "high_risk_errors": 0,
+      "hallucinations": 0,
+      "latency": {
+        "ocr_ms": 273.08,
+        "llm_ms": 5012.27,
+        "total_ms": 5285.99
+      },
+      "ground_truth_meds": [
+        {
+          "name": "Metformin",
+          "dosage": "500 mg",
+          "frequency_raw": "1-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 30
+        },
+        {
+          "name": "Glimepiride",
+          "dosage": "1 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": 30
+        }
+      ],
+      "predicted_meds": [
+        {
+          "id": "0d4cc4a6-62dd-4548-8b62-3fbb9be2cfad",
+          "name": "Metformin",
+          "dosage": "500 mg",
+          "frequency_raw": "1-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 30,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        },
+        {
+          "id": "63353734-dbb4-4c58-be07-cb965ba61899",
+          "name": "Glimepiride",
+          "dosage": "1 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": 30,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        }
+      ],
+      "ocr_text": "",
+      "error_notes": [],
+      "model_used": "gemini-3.5-flash-lite"
+    },
+    {
+      "id": "degraded_02",
+      "tier": "degraded",
+      "error": null,
+      "cer": 1.0,
+      "wer": 1.0,
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "strict_exact_match": true,
+      "matched_count": 3,
+      "field_correct": {
+        "name": 3,
+        "dosage": 3,
+        "frequency": 3,
+        "timing": 3,
+        "duration": 3
+      },
+      "high_risk_errors": 0,
+      "hallucinations": 0,
+      "latency": {
+        "ocr_ms": 263.15,
+        "llm_ms": 2170.52,
+        "total_ms": 2434.34
+      },
+      "ground_truth_meds": [
+        {
+          "name": "Omeprazole",
+          "dosage": "20 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": 10
+        },
+        {
+          "name": "Ondansetron",
+          "dosage": "4 mg",
+          "frequency_raw": "SOS",
+          "schedule_type": "as_needed",
+          "slot_doses": {},
+          "meal_timing": "after_meal",
+          "duration_days": null
+        },
+        {
+          "name": "Paracetamol",
+          "dosage": "650 mg",
+          "frequency_raw": "TDS",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "afternoon": "1",
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 3
+        }
+      ],
+      "predicted_meds": [
+        {
+          "id": "bb5ac847-44ae-41e2-ac55-94453ac5e94a",
+          "name": "Omeprazole",
+          "dosage": "20 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": 10,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        },
+        {
+          "id": "b2905b9a-e5c3-4fba-b874-6a212f7b50c9",
+          "name": "Ondansetron",
+          "dosage": "4 mg",
+          "frequency_raw": "SOS",
+          "schedule_type": "as_needed",
+          "slot_doses": {},
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": null,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        },
+        {
+          "id": "23c4943f-5ea3-4ec2-a8c6-263f144ad3ff",
+          "name": "Paracetamol",
+          "dosage": "650 mg",
+          "frequency_raw": "TDS",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "afternoon": "1",
+            "night": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 3,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        }
+      ],
+      "ocr_text": "",
+      "error_notes": [],
+      "model_used": "gemini-3.5-flash-lite"
+    },
+    {
+      "id": "degraded_03",
+      "tier": "degraded",
+      "error": null,
+      "cer": 1.0,
+      "wer": 1.0,
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "strict_exact_match": true,
+      "matched_count": 2,
+      "field_correct": {
+        "name": 2,
+        "dosage": 2,
+        "frequency": 2,
+        "timing": 2,
+        "duration": 2
+      },
+      "high_risk_errors": 0,
+      "hallucinations": 0,
+      "latency": {
+        "ocr_ms": 258.24,
+        "llm_ms": 6440.14,
+        "total_ms": 6699.02
+      },
+      "ground_truth_meds": [
+        {
+          "name": "Amlodipine",
+          "dosage": "5 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 30
+        },
+        {
+          "name": "Rosuvastatin",
+          "dosage": "10 mg",
+          "frequency_raw": "0-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "night": "1"
+          },
+          "meal_timing": "any",
+          "duration_days": 30
+        }
+      ],
+      "predicted_meds": [
+        {
+          "id": "4c63a0a3-ed5a-4f24-8ac1-03f3c0f61026",
+          "name": "Amlodipine",
+          "dosage": "5 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 30,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        },
+        {
+          "id": "ee06e85d-4d22-446c-8b94-c4154222ff70",
+          "name": "Rosuvastatin",
+          "dosage": "10 mg",
+          "frequency_raw": "0-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "night": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "any",
+          "duration_days": 30,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        }
+      ],
+      "ocr_text": "",
+      "error_notes": [],
+      "model_used": "gemini-3.5-flash-lite"
+    },
+    {
+      "id": "degraded_04",
+      "tier": "degraded",
+      "error": null,
+      "cer": 0.211,
+      "wer": 0.2333,
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "strict_exact_match": true,
+      "matched_count": 3,
+      "field_correct": {
+        "name": 3,
+        "dosage": 3,
+        "frequency": 3,
+        "timing": 3,
+        "duration": 3
+      },
+      "high_risk_errors": 0,
+      "hallucinations": 0,
+      "latency": {
+        "ocr_ms": 366.98,
+        "llm_ms": 2580.16,
+        "total_ms": 2947.69
+      },
+      "ground_truth_meds": [
+        {
+          "name": "Cefixime",
+          "dosage": "200 mg",
+          "frequency_raw": "BD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 5
+        },
+        {
+          "name": "Aceclofenac",
+          "dosage": "100 mg",
+          "frequency_raw": "1-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 5
+        },
+        {
+          "name": "Rabeprazole",
+          "dosage": "20 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": 5
+        }
+      ],
+      "predicted_meds": [
+        {
+          "id": "1f290708-8c77-4fda-a580-2dbb1af9bff6",
+          "name": "Cefixime",
+          "dosage": "200 mg",
+          "frequency_raw": "BD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 5,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        },
+        {
+          "id": "a07c0c85-785d-4b8c-9ded-cff6b40d0365",
+          "name": "Aceclofenac",
+          "dosage": "100 mg",
+          "frequency_raw": "1-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 5,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        },
+        {
+          "id": "6461a255-f043-4461-8e00-b0a99a6bbc12",
+          "name": "Rabeprazole",
+          "dosage": "20 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": 5,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        }
+      ],
+      "ocr_text": "Diagnostics & Clinic\n\u00bb MBBS, MD\n\nReg: BMC-67912\n\nAge/Sex: 31Y /M\n1. Tab. Cefixime 200 mg BD after food for 5 days\n\n2. Tab. Aceclofenac 100 mg 1-0-1 after food for 5 days\n\n3. Cap. Rabeprazole 20 mg OD before breakfast for 5 days\n\nReview after 5 days.",
+      "error_notes": [],
+      "model_used": "gemini-3.5-flash-lite"
+    },
+    {
+      "id": "degraded_05",
+      "tier": "degraded",
+      "error": null,
+      "cer": 0.0489,
+      "wer": 0.0952,
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "strict_exact_match": false,
+      "matched_count": 2,
+      "field_correct": {
+        "name": 2,
+        "dosage": 0,
+        "frequency": 2,
+        "timing": 2,
+        "duration": 1
+      },
+      "high_risk_errors": 2,
+      "hallucinations": 0,
+      "latency": {
+        "ocr_ms": 348.41,
+        "llm_ms": 6673.73,
+        "total_ms": 7022.75
+      },
+      "ground_truth_meds": [
+        {
+          "name": "Fexofenadine",
+          "dosage": "120 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "any",
+          "duration_days": 10
+        },
+        {
+          "name": "Diclofenac",
+          "dosage": "50 mg",
+          "frequency_raw": "SOS",
+          "schedule_type": "as_needed",
+          "slot_doses": {},
+          "meal_timing": "after_meal",
+          "duration_days": null
+        }
+      ],
+      "predicted_meds": [
+        {
+          "id": "74d1b3ac-99a1-4ce2-970c-b302d7f37010",
+          "name": "Fexofenadine",
+          "dosage": null,
+          "frequency_raw": null,
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "any",
+          "duration_days": null,
+          "start_date": null,
+          "unclear_fields": [
+            "dosage",
+            "duration_days"
+          ],
+          "warning_note": null
+        },
+        {
+          "id": "f9df4161-4914-4d2e-a39d-a3c882b6f228",
+          "name": "Diclofenac",
+          "dosage": null,
+          "frequency_raw": null,
+          "schedule_type": "as_needed",
+          "slot_doses": {},
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": null,
+          "start_date": null,
+          "unclear_fields": [
+            "dosage"
+          ],
+          "warning_note": null
+        }
+      ],
+      "ocr_text": "Metro Health Point\n\nDr. Sneha Reddy, MBBS Reg: APMC-11027\n\nee \u2014\u2014____\n\nPatient: Harsh Agarwal Age/Sex: 40y / M\nDate: 25 Dec 2026\n\nRx\n\n1. Tab. Fexofenadine 120 mg OD for 10 days\n\n2. Tab. Diclofenac 50mg sos after food\n\nAvoid driving if drowsy.",
+      "error_notes": [
+        "high_risk(Fexofenadine): dosage gt='120 mg' pred=None",
+        "high_risk(Diclofenac): dosage gt='50 mg' pred=None"
+      ],
+      "model_used": "gemini-3.5-flash-lite"
+    },
+    {
+      "id": "edge_01",
+      "tier": "edge_cases",
+      "error": null,
+      "cer": 0.0946,
+      "wer": 0.0755,
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "strict_exact_match": true,
+      "matched_count": 2,
+      "field_correct": {
+        "name": 2,
+        "dosage": 2,
+        "frequency": 2,
+        "timing": 2,
+        "duration": 2
+      },
+      "high_risk_errors": 0,
+      "hallucinations": 0,
+      "latency": {
+        "ocr_ms": 309.76,
+        "llm_ms": 11530.93,
+        "total_ms": 11841.12
+      },
+      "ground_truth_meds": [
+        {
+          "name": "Thyronorm",
+          "dosage": "0.25 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": null
+        },
+        {
+          "name": "Cholecalciferol",
+          "dosage": "60,000 IU",
+          "frequency_raw": "once weekly",
+          "schedule_type": "unsupported_cadence",
+          "slot_doses": {},
+          "meal_timing": "any",
+          "duration_days": 56
+        }
+      ],
+      "predicted_meds": [
+        {
+          "id": "0df417fc-09db-4955-ace6-a297bc350e59",
+          "name": "Thyronorm",
+          "dosage": "0.25 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": null,
+          "start_date": null,
+          "unclear_fields": [
+            "duration_days"
+          ],
+          "warning_note": null
+        },
+        {
+          "id": "af2056ed-a718-4a10-b396-9b36eed61a20",
+          "name": "Cholecalciferol",
+          "dosage": "60,000 IU",
+          "frequency_raw": "once weekly",
+          "schedule_type": "unsupported_cadence",
+          "slot_doses": {},
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "any",
+          "duration_days": 56,
+          "start_date": null,
+          "unclear_fields": [
+            "schedule"
+          ],
+          "warning_note": "Weekly frequency is an unsupported cadence."
+        }
+      ],
+      "ocr_text": "Apex Endocrine & Care\nDr. Siddharth Sen, MBBS, DM Reg: WMC-88341\n\nPatient: Ritika Sen Age/Sex: 52Y / F\nDate: 26 Dec 2026\n\nRx\n\n1. Tab. Thyronorm 0.25 mg OD before breakfast\n\n2. Cap. Cholecalciferol 60,000 IU once weekly for 8 weeks\n\nCLINIC VERIFIED\n\nID: EDGE_01\n\nREGD. STAMP: APEX CARE - PH: 080-5550-0192 - NOT FOR MEDICO-LEGAL USE",
+      "error_notes": [],
+      "model_used": "gemini-3.5-flash-lite"
+    },
+    {
+      "id": "edge_02",
+      "tier": "edge_cases",
+      "error": null,
+      "cer": 0.0972,
+      "wer": 0.0755,
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "strict_exact_match": true,
+      "matched_count": 2,
+      "field_correct": {
+        "name": 2,
+        "dosage": 2,
+        "frequency": 2,
+        "timing": 2,
+        "duration": 2
+      },
+      "high_risk_errors": 0,
+      "hallucinations": 0,
+      "latency": {
+        "ocr_ms": 311.4,
+        "llm_ms": 2442.48,
+        "total_ms": 2754.43
+      },
+      "ground_truth_meds": [
+        {
+          "name": "Dolo-650",
+          "dosage": "650 mg",
+          "frequency_raw": "1-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 5
+        },
+        {
+          "name": "Augmentin 625 Duo",
+          "dosage": "625 mg",
+          "frequency_raw": "BD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 7
+        }
+      ],
+      "predicted_meds": [
+        {
+          "id": "bc5cc5ce-4db8-4258-8761-aa3969b008cd",
+          "name": "Dolo-650",
+          "dosage": "650 mg",
+          "frequency_raw": null,
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 5,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        },
+        {
+          "id": "a989f6a0-cc80-42d4-beae-351611e2d4a0",
+          "name": "Augmentin 625 Duo",
+          "dosage": "625 mg",
+          "frequency_raw": null,
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 7,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        }
+      ],
+      "ocr_text": "City Care Multispeciality\n\nDr. Rahul Verma, MBBS, MD Reg: UPMC-52194\n\nPatient: Pooja Nair Age/Sex: 36Y / F\nDate: 26 Dec 2026\n\nRx\n\n1. Tab. Dolo-650 1-0-1 after food for 5 days\n\n2. Tab. Augmentin 625 Duo BD after food for 7 days\n\nCLINIC VERIFIED\n\nID: EDGE_02\n\nCOPY FOR PATIENT | PHARMACY BILLING CODE: RX-9914 | STAMP VERIFIED",
+      "error_notes": [],
+      "model_used": "gemini-3.5-flash-lite"
+    },
+    {
+      "id": "edge_03",
+      "tier": "edge_cases",
+      "error": null,
+      "cer": 0.1145,
+      "wer": 0.1628,
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "strict_exact_match": true,
+      "matched_count": 2,
+      "field_correct": {
+        "name": 2,
+        "dosage": 2,
+        "frequency": 2,
+        "timing": 2,
+        "duration": 2
+      },
+      "high_risk_errors": 0,
+      "hallucinations": 0,
+      "latency": {
+        "ocr_ms": 291.68,
+        "llm_ms": 2284.94,
+        "total_ms": 2577.06
+      },
+      "ground_truth_meds": [
+        {
+          "name": "Clonazepam",
+          "dosage": "0.5 mg",
+          "frequency_raw": "0-0-0.5",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "night": "0.5"
+          },
+          "meal_timing": "any",
+          "duration_days": 14
+        },
+        {
+          "name": "Metoprolol",
+          "dosage": "25 mg",
+          "frequency_raw": "1.5-0-1.5",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1.5",
+            "night": "1.5"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": null
+        }
+      ],
+      "predicted_meds": [
+        {
+          "id": "0251c454-0b59-4a04-8e54-4cdeebee658e",
+          "name": "Clonazepam",
+          "dosage": "0.5 mg",
+          "frequency_raw": null,
+          "schedule_type": "daily",
+          "slot_doses": {
+            "night": "0.5"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "any",
+          "duration_days": 14,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        },
+        {
+          "id": "677b9119-3e6b-4794-9677-9b971e35a4ff",
+          "name": "Metoprolol",
+          "dosage": "25 mg",
+          "frequency_raw": null,
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1.5",
+            "night": "1.5"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": null,
+          "start_date": null,
+          "unclear_fields": [
+            "duration_days"
+          ],
+          "warning_note": null
+        }
+      ],
+      "ocr_text": "WellSpring Clinic\n\nDr. Neha Gokhale, MBBS Reg: MMC-71024\n\nPatient: Ajay Mishra Age/Sex: 49Y /M\nDate: 27 Dec 2026\n\nRx\n\n1. Tab. Clonazepam 0.5 mg 0-0-0.5 for 14 days\n\n2. Tab. Metoprolol 25 mg 1.5-0-1.5 after food\n\nCLINIC VERIFIED\n\nID: EDGE_03\n\nDispense exact quantity only. Emergency: 022-5550-0111",
+      "error_notes": [],
+      "model_used": "gemini-3.5-flash-lite"
+    },
+    {
+      "id": "edge_04",
+      "tier": "edge_cases",
+      "error": null,
+      "cer": 0.1055,
+      "wer": 0.1176,
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "strict_exact_match": true,
+      "matched_count": 2,
+      "field_correct": {
+        "name": 2,
+        "dosage": 2,
+        "frequency": 2,
+        "timing": 2,
+        "duration": 2
+      },
+      "high_risk_errors": 0,
+      "hallucinations": 0,
+      "latency": {
+        "ocr_ms": 318.97,
+        "llm_ms": 2188.97,
+        "total_ms": 2508.44
+      },
+      "ground_truth_meds": [
+        {
+          "name": "Warfarin",
+          "dosage": "2 mg",
+          "frequency_raw": "alternate days",
+          "schedule_type": "unsupported_cadence",
+          "slot_doses": {},
+          "meal_timing": "any",
+          "duration_days": null
+        },
+        {
+          "name": "Prednisolone",
+          "dosage": "10 mg",
+          "frequency_raw": "1/2-0-1/2",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "0.5",
+            "night": "0.5"
+          },
+          "meal_timing": "with_meal",
+          "duration_days": 5
+        }
+      ],
+      "predicted_meds": [
+        {
+          "id": "6435f5ae-783e-430e-99c8-eabba4e4347d",
+          "name": "Warfarin",
+          "dosage": "2 mg",
+          "frequency_raw": "alternate days",
+          "schedule_type": "unsupported_cadence",
+          "slot_doses": {},
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "any",
+          "duration_days": null,
+          "start_date": null,
+          "unclear_fields": [
+            "schedule",
+            "duration_days"
+          ],
+          "warning_note": "Unsupported cadence: alternate days"
+        },
+        {
+          "id": "df61c65a-2767-44cb-a5fb-8faae085c668",
+          "name": "Prednisolone",
+          "dosage": "10 mg",
+          "frequency_raw": "1/2-0-1/2",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "0.5",
+            "night": "0.5"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "with_meal",
+          "duration_days": 5,
+          "start_date": null,
+          "unclear_fields": [],
+          "warning_note": null
+        }
+      ],
+      "ocr_text": "Harmony Health Hub\n\nDr. Tanvi Desai, MBBS, DNB Reg: GMC-93012\n\nPatient: Devansh Patel Age/Sex: 63Y /M\nDate: 27 Dec 2026\n\nRx\n\n1. Tab. Warfarin 2 mg alternate days\n\n2. Tab. Prednisolone 10 mg 1/2-0-1/2 with food for 5 days\n\nCLINIC VERIFIED\n\nID: EDGE_04\n\nLAB REF: INR-2026-12 | CLINIC SEAL #14 | PRINTED BY DESK-2",
+      "error_notes": [],
+      "model_used": "gemini-3.5-flash-lite"
+    },
+    {
+      "id": "edge_05",
+      "tier": "edge_cases",
+      "error": null,
+      "cer": 0.094,
+      "wer": 0.0784,
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "strict_exact_match": false,
+      "matched_count": 3,
+      "field_correct": {
+        "name": 2,
+        "dosage": 3,
+        "frequency": 3,
+        "timing": 3,
+        "duration": 3
+      },
+      "high_risk_errors": 0,
+      "hallucinations": 0,
+      "latency": {
+        "ocr_ms": 338.03,
+        "llm_ms": 4257.46,
+        "total_ms": 4595.93
+      },
+      "ground_truth_meds": [
+        {
+          "name": "Ecosprin-75",
+          "dosage": "75 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": null
+        },
+        {
+          "name": "Calcium Carbonate",
+          "dosage": null,
+          "frequency_raw": "0-1-0",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "afternoon": "1"
+          },
+          "meal_timing": "any",
+          "duration_days": 30
+        },
+        {
+          "name": "Pantocid-D",
+          "dosage": null,
+          "frequency_raw": null,
+          "schedule_type": "needs_review",
+          "slot_doses": {},
+          "meal_timing": "before_meal",
+          "duration_days": null
+        }
+      ],
+      "predicted_meds": [
+        {
+          "id": "55c5772f-e989-48db-8eff-6bb83beeb20f",
+          "name": "Ecosprin",
+          "dosage": "75 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": null,
+          "start_date": null,
+          "unclear_fields": [
+            "duration_days"
+          ],
+          "warning_note": null
+        },
+        {
+          "id": "b165d116-8ebb-4fce-b59b-c8ee7eefcf68",
+          "name": "Calcium Carbonate",
+          "dosage": null,
+          "frequency_raw": "0-1-0",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "afternoon": "1"
+          },
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "any",
+          "duration_days": 30,
+          "start_date": null,
+          "unclear_fields": [
+            "dosage"
+          ],
+          "warning_note": null
+        },
+        {
+          "id": "77e232eb-5b2d-497a-9bf9-c9b088609600",
+          "name": "Pantocid-D",
+          "dosage": null,
+          "frequency_raw": null,
+          "schedule_type": "needs_review",
+          "slot_doses": {},
+          "slot_times": {
+            "morning": "08:00",
+            "afternoon": "13:00",
+            "evening": "18:00",
+            "night": "21:00"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": null,
+          "start_date": null,
+          "unclear_fields": [
+            "frequency",
+            "duration_days",
+            "dosage",
+            "schedule"
+          ],
+          "warning_note": "Frequency and duration are missing."
+        }
+      ],
+      "ocr_text": "CareFirst Polyclinic\nDr. Arjun Malhotra, MBBS, MD Reg: DMC-64810\n\nPatient: Shruti Bose Age/Sex: 44Y / F\nDate: 28 Dec 2026\n\nRx\n\n1. Tab. Ecosprin-75 OD after food\n2. Tab. Calcium Carbonate 0-1-0 for 30 days\n\n3. Tab. Pantocid-D before breakfast\n\nCLINIC VERIFIED\n\nID: EDGE_05\n\nSTAMP: CAREFIRST * VALID 30 DAYS * NO REFILLS WITHOUT REVIEW",
+      "error_notes": [
+        "field_mismatch(Ecosprin-75): name gt='Ecosprin-75' pred='Ecosprin' (sim=0.84)"
+      ],
+      "model_used": "gemini-3.5-flash-lite"
+    }
+  ]
+}

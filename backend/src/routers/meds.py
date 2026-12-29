@@ -27,6 +27,9 @@ router = APIRouter(tags=["medications"])
 # ---------------------------------------------------------------------------
 # Rule-based OCR parser retained for eval baseline & schema unit tests
 # ---------------------------------------------------------------------------
+_LIST_PREFIX_PATTERN = re.compile(
+    r'^(?:(?:\d+\.\s+|\d+\)\s*)|(?:[•\-*·▪◦–—]+\s*))+',
+)
 _DOSAGE_PATTERN = re.compile(
     r'^(?:tab\.?|cap\.?|syr\.?|inj\.?)?\s*([A-Za-z][A-Za-z0-9\-]*(?:\s+[A-Za-z0-9]+)?)\s+(\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu|tabs?|caps?))\b',
     re.IGNORECASE,
@@ -165,7 +168,7 @@ def parse_prescription_text(text: str):
 
     medicines = []
     for raw_line in text.splitlines():
-        line = raw_line.strip()
+        line = _LIST_PREFIX_PATTERN.sub('', raw_line.strip()).strip()
         if not line:
             continue
 

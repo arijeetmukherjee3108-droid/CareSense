@@ -117,6 +117,25 @@ class TestExtractionSchema(unittest.TestCase):
         self.assertIsNone(med["dosage"])
         self.assertIn("dosage", med["unclear_fields"])
 
+    def test_numbered_and_bulleted_list_prefixes_are_stripped(self):
+        cases = [
+            ("1. Tab. Paracetamol 500mg BD", "Paracetamol", "500mg", {"morning": "1", "night": "1"}),
+            ("2) Cap. Pantoprazole 40 mg OD", "Pantoprazole", "40 mg", {"morning": "1"}),
+            ("• Tab. Cetirizine 10 mg HS", "Cetirizine", "10 mg", {"night": "1"}),
+            ("- Tab. Aspirin 75 mg OD", "Aspirin", "75 mg", {"morning": "1"}),
+            ("* Metformin 500 mg BD", "Metformin", "500 mg", {"morning": "1", "night": "1"}),
+            ("   3.   Tab. Ibuprofen 400 mg SOS", "Ibuprofen", "400 mg", {}),
+        ]
+        for text, expected_name, expected_dosage, expected_slots in cases:
+            meds = parse_prescription_text(text)
+            self.assertEqual(len(meds), 1, msg=text)
+            self.assertEqual(meds[0]["name"], expected_name, msg=text)
+            self.assertEqual(meds[0]["dosage"], expected_dosage, msg=text)
+            self.assertEqual(meds[0]["slot_doses"], expected_slots, msg=text)
+
+        # Standalone list marker should be safely ignored
+        self.assertEqual(parse_prescription_text("1. \n• \n-"), [])
+
     def test_schema_invariant_clears_slots_for_non_daily(self):
         rec = MedicationRecord(
             name="TestMed",

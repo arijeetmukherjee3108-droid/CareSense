@@ -1,0 +1,535 @@
+{
+  "seed": 42,
+  "count": 15,
+  "samples": [
+    {
+      "id": "clean_01",
+      "tier": "clean",
+      "image": "clean/clean_01.png",
+      "raw_text": "Shanti Care Clinic\nDr. Kavita Deshmukh, MBBS, MD\nReg: MCI-48210\nPatient: Rohan Kulkarni Age/Sex: 34Y / M\nDate: 12 Dec 2026\nRx\n1. Tab. Paracetamol 500 mg  1-0-1  after food  for 5 days\n2. Tab. Cetirizine 10 mg  HS  for 7 days\nFollow up after 5 days if symptoms persist.",
+      "medications": [
+        {
+          "name": "Paracetamol",
+          "dosage": "500 mg",
+          "frequency_raw": "1-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 5
+        },
+        {
+          "name": "Cetirizine",
+          "dosage": "10 mg",
+          "frequency_raw": "HS",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "night": "1"
+          },
+          "meal_timing": "any",
+          "duration_days": 7
+        }
+      ]
+    },
+    {
+      "id": "clean_02",
+      "tier": "clean",
+      "image": "clean/clean_02.png",
+      "raw_text": "Sunrise Polyclinic\nDr. Arvind Nair, MBBS\nReg: KMC-31904\nPatient: Meera Iyer Age/Sex: 42Y / F\nDate: 14 Dec 2026\nRx\n1. Cap. Pantoprazole 40 mg  OD  before breakfast  for 14 days\n2. Tab. Domperidone 10 mg  BD  before food  for 7 days\n3. Tab. Ibuprofen 400 mg  SOS  after food\nDrink plenty of warm water.",
+      "medications": [
+        {
+          "name": "Pantoprazole",
+          "dosage": "40 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": 14
+        },
+        {
+          "name": "Domperidone",
+          "dosage": "10 mg",
+          "frequency_raw": "BD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": 7
+        },
+        {
+          "name": "Ibuprofen",
+          "dosage": "400 mg",
+          "frequency_raw": "SOS",
+          "schedule_type": "as_needed",
+          "slot_doses": {},
+          "meal_timing": "after_meal",
+          "duration_days": null
+        }
+      ]
+    },
+    {
+      "id": "clean_03",
+      "tier": "clean",
+      "image": "clean/clean_03.png",
+      "raw_text": "Arogya Family Health Centre\nDr. Sameer Joshi, MBBS, DNB\nReg: DMC-77451\nPatient: Ananya Verma Age/Sex: 29Y / F\nDate: 15 Dec 2026\nRx\n1. Tab. Amoxicillin 500 mg  TDS  after food  for 5 days\n2. Tab. Montelukast 10 mg  0-0-1  after food  for 10 days\n3. Cap. B-Complex 100 mg  OD  after food  for 14 days\nComplete full antibiotic course.",
+      "medications": [
+        {
+          "name": "Amoxicillin",
+          "dosage": "500 mg",
+          "frequency_raw": "TDS",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "afternoon": "1",
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 5
+        },
+        {
+          "name": "Montelukast",
+          "dosage": "10 mg",
+          "frequency_raw": "0-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 10
+        },
+        {
+          "name": "B-Complex",
+          "dosage": "100 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 14
+        }
+      ]
+    },
+    {
+      "id": "clean_04",
+      "tier": "clean",
+      "image": "clean/clean_04.png",
+      "raw_text": "Navjeevan Medical Centre\nDr. Priya Menon, MBBS, MD\nReg: TMC-60329\nPatient: Suresh Patil Age/Sex: 55Y / M\nDate: 18 Dec 2026\nRx\n1. Tab. Telmisartan 40 mg  OD  after breakfast  for 30 days\n2. Tab. Metformin 500 mg  BD  after food  for 30 days\n3. Tab. Atorvastatin 10 mg  0-0-1  for 30 days\n4. Tab. Aspirin 75 mg  1-0-0  after food  for 30 days\nMonitor blood pressure weekly.",
+      "medications": [
+        {
+          "name": "Telmisartan",
+          "dosage": "40 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 30
+        },
+        {
+          "name": "Metformin",
+          "dosage": "500 mg",
+          "frequency_raw": "BD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 30
+        },
+        {
+          "name": "Atorvastatin",
+          "dosage": "10 mg",
+          "frequency_raw": "0-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "night": "1"
+          },
+          "meal_timing": "any",
+          "duration_days": 30
+        },
+        {
+          "name": "Aspirin",
+          "dosage": "75 mg",
+          "frequency_raw": "1-0-0",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 30
+        }
+      ]
+    },
+    {
+      "id": "clean_05",
+      "tier": "clean",
+      "image": "clean/clean_05.png",
+      "raw_text": "Greenleaf Clinic\nDr. Nikhil Bansal, MBBS\nReg: PMC-90218\nPatient: Deepa Chatterjee Age/Sex: 38Y / F\nDate: 20 Dec 2026\nRx\n1. Tab. Azithromycin 500 mg  OD  after food  for 3 days\n2. Tab. Levocetirizine 5 mg  HS  for 5 days\nAvoid cold beverages for 3 days.",
+      "medications": [
+        {
+          "name": "Azithromycin",
+          "dosage": "500 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 3
+        },
+        {
+          "name": "Levocetirizine",
+          "dosage": "5 mg",
+          "frequency_raw": "HS",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "night": "1"
+          },
+          "meal_timing": "any",
+          "duration_days": 5
+        }
+      ]
+    },
+    {
+      "id": "degraded_01",
+      "tier": "degraded",
+      "image": "degraded/degraded_01.png",
+      "raw_text": "Seva Polyclinic\nDr. Rekha Sharma, MBBS, MD\nReg: RMC-21455\nPatient: Vikram Rao Age/Sex: 47Y / M\nDate: 21 Dec 2026\nRx\n1. Tab. Metformin 500 mg  1-0-1  after food  for 30 days\n2. Tab. Glimepiride 1 mg  OD  before breakfast  for 30 days\nBring fasting sugar log on next visit.",
+      "medications": [
+        {
+          "name": "Metformin",
+          "dosage": "500 mg",
+          "frequency_raw": "1-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 30
+        },
+        {
+          "name": "Glimepiride",
+          "dosage": "1 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": 30
+        }
+      ]
+    },
+    {
+      "id": "degraded_02",
+      "tier": "degraded",
+      "image": "degraded/degraded_02.png",
+      "raw_text": "Horizon Care Clinic\nDr. Farah Khan, MBBS\nReg: GMC-44109\nPatient: Neha Kapoor Age/Sex: 26Y / F\nDate: 22 Dec 2026\nRx\n1. Cap. Omeprazole 20 mg  OD  before meal  for 10 days\n2. Tab. Ondansetron 4 mg  SOS  after food\n3. Tab. Paracetamol 650 mg  TDS  after food  for 3 days\nMaintain oral hydration.",
+      "medications": [
+        {
+          "name": "Omeprazole",
+          "dosage": "20 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": 10
+        },
+        {
+          "name": "Ondansetron",
+          "dosage": "4 mg",
+          "frequency_raw": "SOS",
+          "schedule_type": "as_needed",
+          "slot_doses": {},
+          "meal_timing": "after_meal",
+          "duration_days": null
+        },
+        {
+          "name": "Paracetamol",
+          "dosage": "650 mg",
+          "frequency_raw": "TDS",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "afternoon": "1",
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 3
+        }
+      ]
+    },
+    {
+      "id": "degraded_03",
+      "tier": "degraded",
+      "image": "degraded/degraded_03.png",
+      "raw_text": "Lotus Family Clinic\nDr. Vivek Kulkarni, MBBS, MS\nReg: MMC-55823\nPatient: Asha Tiwari Age/Sex: 61Y / F\nDate: 23 Dec 2026\nRx\n1. Tab. Amlodipine 5 mg  OD  after food  for 30 days\n2. Tab. Rosuvastatin 10 mg  0-0-1  for 30 days\nLow salt diet advised.",
+      "medications": [
+        {
+          "name": "Amlodipine",
+          "dosage": "5 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 30
+        },
+        {
+          "name": "Rosuvastatin",
+          "dosage": "10 mg",
+          "frequency_raw": "0-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "night": "1"
+          },
+          "meal_timing": "any",
+          "duration_days": 30
+        }
+      ]
+    },
+    {
+      "id": "degraded_04",
+      "tier": "degraded",
+      "image": "degraded/degraded_04.png",
+      "raw_text": "Kiran Diagnostics & Clinic\nDr. Manoj Sinha, MBBS, MD\nReg: BMC-67912\nPatient: Karan Mehta Age/Sex: 31Y / M\nDate: 24 Dec 2026\nRx\n1. Tab. Cefixime 200 mg  BD  after food  for 5 days\n2. Tab. Aceclofenac 100 mg  1-0-1  after food  for 5 days\n3. Cap. Rabeprazole 20 mg  OD  before breakfast  for 5 days\nReview after 5 days.",
+      "medications": [
+        {
+          "name": "Cefixime",
+          "dosage": "200 mg",
+          "frequency_raw": "BD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 5
+        },
+        {
+          "name": "Aceclofenac",
+          "dosage": "100 mg",
+          "frequency_raw": "1-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 5
+        },
+        {
+          "name": "Rabeprazole",
+          "dosage": "20 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": 5
+        }
+      ]
+    },
+    {
+      "id": "degraded_05",
+      "tier": "degraded",
+      "image": "degraded/degraded_05.png",
+      "raw_text": "Metro Health Point\nDr. Sneha Reddy, MBBS\nReg: APMC-11027\nPatient: Harsh Agarwal Age/Sex: 40Y / M\nDate: 25 Dec 2026\nRx\n1. Tab. Fexofenadine 120 mg  OD  for 10 days\n2. Tab. Diclofenac 50 mg  SOS  after food\nAvoid driving if drowsy.",
+      "medications": [
+        {
+          "name": "Fexofenadine",
+          "dosage": "120 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "any",
+          "duration_days": 10
+        },
+        {
+          "name": "Diclofenac",
+          "dosage": "50 mg",
+          "frequency_raw": "SOS",
+          "schedule_type": "as_needed",
+          "slot_doses": {},
+          "meal_timing": "after_meal",
+          "duration_days": null
+        }
+      ]
+    },
+    {
+      "id": "edge_01",
+      "tier": "edge_cases",
+      "image": "edge_cases/edge_01.png",
+      "raw_text": "Apex Endocrine & Care\nDr. Siddharth Sen, MBBS, DM\nReg: WMC-88341\nPatient: Ritika Sen Age/Sex: 52Y / F\nDate: 26 Dec 2026\nRx\n1. Tab. Thyronorm 0.25 mg  OD  before breakfast\n2. Cap. Cholecalciferol 60,000 IU  once weekly  for 8 weeks\nREGD. STAMP: APEX CARE - PH: 080-5550-0192 - NOT FOR MEDICO-LEGAL USE",
+      "medications": [
+        {
+          "name": "Thyronorm",
+          "dosage": "0.25 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "before_meal",
+          "duration_days": null
+        },
+        {
+          "name": "Cholecalciferol",
+          "dosage": "60,000 IU",
+          "frequency_raw": "once weekly",
+          "schedule_type": "unsupported_cadence",
+          "slot_doses": {},
+          "meal_timing": "any",
+          "duration_days": 56
+        }
+      ]
+    },
+    {
+      "id": "edge_02",
+      "tier": "edge_cases",
+      "image": "edge_cases/edge_02.png",
+      "raw_text": "City Care Multispeciality\nDr. Rahul Verma, MBBS, MD\nReg: UPMC-52194\nPatient: Pooja Nair Age/Sex: 36Y / F\nDate: 26 Dec 2026\nRx\n1. Tab. Dolo-650  1-0-1  after food  for 5 days\n2. Tab. Augmentin 625 Duo  BD  after food  for 7 days\nCOPY FOR PATIENT | PHARMACY BILLING CODE: RX-9914 | STAMP VERIFIED",
+      "medications": [
+        {
+          "name": "Dolo-650",
+          "dosage": "650 mg",
+          "frequency_raw": "1-0-1",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 5
+        },
+        {
+          "name": "Augmentin 625 Duo",
+          "dosage": "625 mg",
+          "frequency_raw": "BD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1",
+            "night": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": 7
+        }
+      ]
+    },
+    {
+      "id": "edge_03",
+      "tier": "edge_cases",
+      "image": "edge_cases/edge_03.png",
+      "raw_text": "WellSpring Clinic\nDr. Neha Gokhale, MBBS\nReg: MMC-71024\nPatient: Ajay Mishra Age/Sex: 49Y / M\nDate: 27 Dec 2026\nRx\n1. Tab. Clonazepam 0.5 mg  0-0-0.5  for 14 days\n2. Tab. Metoprolol 25 mg  1.5-0-1.5  after food\nDispense exact quantity only. Emergency: 022-5550-0111.",
+      "medications": [
+        {
+          "name": "Clonazepam",
+          "dosage": "0.5 mg",
+          "frequency_raw": "0-0-0.5",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "night": "0.5"
+          },
+          "meal_timing": "any",
+          "duration_days": 14
+        },
+        {
+          "name": "Metoprolol",
+          "dosage": "25 mg",
+          "frequency_raw": "1.5-0-1.5",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1.5",
+            "night": "1.5"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": null
+        }
+      ]
+    },
+    {
+      "id": "edge_04",
+      "tier": "edge_cases",
+      "image": "edge_cases/edge_04.png",
+      "raw_text": "Harmony Health Hub\nDr. Tanvi Desai, MBBS, DNB\nReg: GMC-93012\nPatient: Devansh Patel Age/Sex: 63Y / M\nDate: 27 Dec 2026\nRx\n1. Tab. Warfarin 2 mg  alternate days\n2. Tab. Prednisolone 10 mg  1/2-0-1/2  with food  for 5 days\nLAB REF: INR-2026-12 | CLINIC SEAL #14 | PRINTED BY DESK-2",
+      "medications": [
+        {
+          "name": "Warfarin",
+          "dosage": "2 mg",
+          "frequency_raw": "alternate days",
+          "schedule_type": "unsupported_cadence",
+          "slot_doses": {},
+          "meal_timing": "any",
+          "duration_days": null
+        },
+        {
+          "name": "Prednisolone",
+          "dosage": "10 mg",
+          "frequency_raw": "1/2-0-1/2",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "0.5",
+            "night": "0.5"
+          },
+          "meal_timing": "with_meal",
+          "duration_days": 5
+        }
+      ]
+    },
+    {
+      "id": "edge_05",
+      "tier": "edge_cases",
+      "image": "edge_cases/edge_05.png",
+      "raw_text": "CareFirst Polyclinic\nDr. Arjun Malhotra, MBBS, MD\nReg: DMC-64810\nPatient: Shruti Bose Age/Sex: 44Y / F\nDate: 28 Dec 2026\nRx\n1. Tab. Ecosprin-75  OD  after food\n2. Tab. Calcium Carbonate  0-1-0  for 30 days\n3. Tab. Pantocid-D  before breakfast\nSTAMP: CAREFIRST * VALID 30 DAYS * NO REFILLS WITHOUT REVIEW",
+      "medications": [
+        {
+          "name": "Ecosprin-75",
+          "dosage": "75 mg",
+          "frequency_raw": "OD",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "morning": "1"
+          },
+          "meal_timing": "after_meal",
+          "duration_days": null
+        },
+        {
+          "name": "Calcium Carbonate",
+          "dosage": null,
+          "frequency_raw": "0-1-0",
+          "schedule_type": "daily",
+          "slot_doses": {
+            "afternoon": "1"
+          },
+          "meal_timing": "any",
+          "duration_days": 30
+        },
+        {
+          "name": "Pantocid-D",
+          "dosage": null,
+          "frequency_raw": null,
+          "schedule_type": "needs_review",
+          "slot_doses": {},
+          "meal_timing": "before_meal",
+          "duration_days": null
+        }
+      ]
+    }
+  ]
+}
