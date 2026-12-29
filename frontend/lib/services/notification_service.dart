@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
@@ -69,18 +70,76 @@ class NotificationService {
 
   bool _initialized = false;
 
+  static const AndroidNotificationChannel _doseChannel =
+      AndroidNotificationChannel(
+    'med_reminders',
+    'Medication Reminders',
+    description: 'Reminders for taking your medications',
+    importance: Importance.max,
+  );
+
+  static tz.Location _locationMatchingOffset(Duration targetOffset) {
+    for (final location in tz.timeZoneDatabase.locations.values) {
+      final current = tz.TZDateTime.now(location);
+      if (current.timeZoneOffset == targetOffset) {
+        return location;
+      }
+    }
+    return tz.UTC;
+  }
+
   static Future<void> ensureTimezoneInitialized() async {
     if (_tzInitialized) return;
     tz.initializeTimeZones();
     try {
       final String timeZoneName = await FlutterTimezone.getLocalTimezone();
       tz.setLocalLocation(tz.getLocation(timeZoneName));
-      debugPrint('Notification timezone set to: $timeZoneName');
+      if (kDebugMode) {
+        debugPrint('[CareSense][TZ] Local timezone set to: $timeZoneName');
+      }
     } catch (e) {
-      debugPrint('Failed to detect local timezone, falling back to UTC: $e');
-      tz.setLocalLocation(tz.UTC);
+      final offset = DateTime.now().timeZoneOffset;
+      final fallback = _locationMatchingOffset(offset);
+      tz.setLocalLocation(fallback);
+      if (kDebugMode) {
+        debugPrint(
+          '[CareSense][TZ] getLocalTimezone failed ($e); resolved offset $offset to ${fallback.name}',
+        );
+      }
     }
     _tzInitialized = true;
+  }
+
+  static Future<void> _ensureAndroidChannel(
+    FlutterLocalNotificationsPlugin plugin,
+  ) async {
+    try {
+      final androidPlugin = plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      await androidPlugin?.createNotificationChannel(_doseChannel);
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[CareSense][CH] Failed to create notification channel: $e');
+      }
+    }
+  }
+
+  static Future<void> _debugLogPendingNotifications(
+    FlutterLocalNotificationsPlugin plugin,
+    String contextLabel,
+  ) async {
+    if (!kDebugMode) return;
+    try {
+      final pending = await plugin.pendingNotificationRequests();
+      final summary = pending
+          .map((p) => 'id=${p.id}("${p.title ?? ""}")')
+          .join(', ');
+      debugPrint(
+        '[CareSense][PENDING][$contextLabel] count=${pending.length} [$summary]',
+      );
+    } catch (e) {
+      debugPrint('[CareSense][PENDING][$contextLabel] check failed: $e');
+    }
   }
 
   static AndroidNotificationDetails _buildDoseNotificationDetails() {
@@ -127,54 +186,79 @@ class NotificationService {
 
     if (medicationId.isEmpty) return;
 
+    await ensureTimezoneInitialized();
+    final DateTime targetDay = (scheduledFor ?? tz.TZDateTime.now(tz.local)).toLocal();
+    final String normalizedSlot =
+        validSlots.contains(slot) || slot == 'as_needed' ? slot : 'morning';
+
     if (actionId == actionTakenId || actionId == actionSkipId) {
       final status = actionId == actionTakenId ? 'taken' : 'skipped';
       await DoseLogService.recordDoseLog(
         medicationId: medicationId,
-        slot: validSlots.contains(slot) || slot == 'as_needed' ? slot : 'morning',
+        slot: normalizedSlot,
         doseAmount: doseAmount,
         status: status,
         scheduledFor: scheduledFor,
       );
-      debugPrint('Logged dose action=$status for $medicationName ($slot)');
+      await cancelSlotNotifications(
+        medicationId: medicationId,
+        day: targetDay,
+        slot: normalizedSlot,
+      );
+      debugPrint('Logged dose action=$status for $medicationName ($normalizedSlot)');
     } else if (actionId == actionSnoozeId) {
+      final tz.TZDateTime snoozeTime =
+          tz.TZDateTime.now(tz.local).add(const Duration(minutes: 15));
+
       await DoseLogService.recordDoseLog(
         medicationId: medicationId,
-        slot: validSlots.contains(slot) || slot == 'as_needed' ? slot : 'morning',
+        slot: normalizedSlot,
         doseAmount: doseAmount,
         status: 'snoozed',
         scheduledFor: scheduledFor,
+        snoozedUntil: snoozeTime,
       );
 
-      await ensureTimezoneInitialized();
       final plugin = FlutterLocalNotificationsPlugin();
       const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      // Omit onDidReceiveBackgroundNotificationResponse here so a headless
+      // background isolate never re-registers the dispatcher handle.
       await plugin.initialize(
         const InitializationSettings(android: androidInit),
-        onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
+        onDidReceiveNotificationResponse: handleNotificationAction,
       );
+      await _ensureAndroidChannel(plugin);
 
-      final tz.TZDateTime snoozeTime =
-          tz.TZDateTime.now(tz.local).add(const Duration(minutes: 15));
       final String displayDosage =
           (dosage != null && dosage.isNotEmpty) ? ' ($dosage)' : '';
       final String mealLabel = formatMealTiming(mealTiming);
       final String mealSuffix = mealLabel.isNotEmpty ? ' — $mealLabel' : '';
       final int snoozeId =
-          deterministicId('snooze|$medicationId|$slot|${snoozeTime.millisecondsSinceEpoch}');
+          snoozeNotificationId(medicationId, targetDay, normalizedSlot);
 
-      await plugin.zonedSchedule(
-        snoozeId,
-        'Snoozed: $medicationName$displayDosage',
-        'Take $doseAmount dose of $medicationName$displayDosage$mealSuffix',
-        snoozeTime,
-        NotificationDetails(android: _buildDoseNotificationDetails()),
-        payload: jsonEncode(payload),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
+      try {
+        await plugin.cancel(snoozeId);
+      } catch (_) {}
+
+      await _zonedScheduleWithFallback(
+        plugin: plugin,
+        id: snoozeId,
+        title: 'Snoozed: $medicationName$displayDosage',
+        body: 'Take $doseAmount dose of $medicationName$displayDosage$mealSuffix',
+        scheduledDate: snoozeTime,
+        details: NotificationDetails(android: _buildDoseNotificationDetails()),
+        payload: jsonEncode({
+          ...payload,
+          'scheduled_for': DoseLogService.formatIsoWithOffset(targetDay),
+        }),
       );
-      debugPrint('Snoozed $medicationName ($slot) until $snoozeTime');
+      if (kDebugMode) {
+        debugPrint(
+          '[CareSense][SNOOZE] Scheduled $medicationName ($normalizedSlot) '
+          'for $snoozeTime (tz=${tz.local.name}, id=$snoozeId)',
+        );
+      }
+      await _debugLogPendingNotifications(plugin, 'after_snooze');
     }
   }
 
@@ -351,6 +435,7 @@ class NotificationService {
       onDidReceiveNotificationResponse: handleNotificationAction,
       onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
     );
+    await _ensureAndroidChannel(flutterLocalNotificationsPlugin);
     _initialized = true;
 
     await requestPermissions();
@@ -387,6 +472,90 @@ class NotificationService {
     return hash & 0x7FFFFFFF;
   }
 
+  static String _slotDatePart(DateTime day) =>
+      '${day.year}-${day.month}-${day.day}';
+
+  /// Deterministic main reminder ID for a `(medicationId, date, slot)` tuple.
+  static int slotReminderId(String medicationId, DateTime day, String slot) {
+    final local = day.toLocal();
+    return deterministicId('$medicationId|${_slotDatePart(local)}|$slot');
+  }
+
+  /// Deterministic snooze reminder ID for a `(medicationId, date, slot)` tuple.
+  static int snoozeNotificationId(
+    String medicationId,
+    DateTime day,
+    String slot,
+  ) {
+    final local = day.toLocal();
+    return deterministicId('snooze|$medicationId|${_slotDatePart(local)}|$slot');
+  }
+
+  /// Cancels both the scheduled reminder and any pending snooze notification
+  /// for the specified `(medicationId, day, slot)`. Safe to call in tests or
+  /// when no notification is currently scheduled.
+  static Future<void> cancelSlotNotifications({
+    required String medicationId,
+    required DateTime day,
+    required String slot,
+    FlutterLocalNotificationsPlugin? pluginOverride,
+  }) async {
+    final plugin = pluginOverride ?? _instance.flutterLocalNotificationsPlugin;
+    final reminderId = slotReminderId(medicationId, day, slot);
+    final snoozeId = snoozeNotificationId(medicationId, day, slot);
+    try {
+      await plugin.cancel(reminderId);
+    } catch (_) {}
+    try {
+      await plugin.cancel(snoozeId);
+    } catch (_) {}
+  }
+
+  /// Schedules with `exactAllowWhileIdle`, falling back gracefully to
+  /// `inexactAllowWhileIdle` if exact alarm permission is denied.
+  static Future<void> _zonedScheduleWithFallback({
+    required FlutterLocalNotificationsPlugin plugin,
+    required int id,
+    required String title,
+    required String body,
+    required tz.TZDateTime scheduledDate,
+    required NotificationDetails details,
+    required String payload,
+  }) async {
+    try {
+      await plugin.zonedSchedule(
+        id,
+        title,
+        body,
+        scheduledDate,
+        details,
+        payload: payload,
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+      );
+    } catch (exactError) {
+      debugPrint(
+        'Exact alarm scheduling failed ($exactError); falling back to inexactAllowWhileIdle',
+      );
+      try {
+        await plugin.zonedSchedule(
+          id,
+          title,
+          body,
+          scheduledDate,
+          details,
+          payload: payload,
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+        );
+      } catch (inexactError) {
+        debugPrint('Inexact alarm scheduling also failed: $inexactError');
+      }
+    }
+  }
+
   Future<void> cancelMedicationAlarms(Map rawMed) async {
     final med = normalizeMedication(rawMed);
     final String medId = med['id'].toString();
@@ -400,10 +569,12 @@ class NotificationService {
     for (int i = 0; i < window; i++) {
       final day = startDay.add(Duration(days: i));
       for (final slot in validSlots) {
-        final key = '$medId|${day.year}-${day.month}-${day.day}|$slot';
-        try {
-          await flutterLocalNotificationsPlugin.cancel(deterministicId(key));
-        } catch (_) {}
+        await cancelSlotNotifications(
+          medicationId: medId,
+          day: day,
+          slot: slot,
+          pluginOverride: flutterLocalNotificationsPlugin,
+        );
       }
     }
   }
@@ -490,8 +661,7 @@ class NotificationService {
 
           if (!scheduledDate.isAfter(now)) continue;
 
-          final String idKey = '$medId|${day.year}-${day.month}-${day.day}|$slot';
-          final int notificationId = deterministicId(idKey);
+          final int notificationId = slotReminderId(medId, day, slot);
 
           final String displayDosage =
               (dosage != null && dosage.isNotEmpty) ? ' ($dosage)' : '';
@@ -510,25 +680,22 @@ class NotificationService {
             'scheduled_for': DoseLogService.formatIsoWithOffset(scheduledDate),
           });
 
-          try {
-            await flutterLocalNotificationsPlugin.zonedSchedule(
-              notificationId,
-              title,
-              body,
-              scheduledDate,
-              NotificationDetails(android: _buildDoseNotificationDetails()),
-              payload: payload,
-              androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-              uiLocalNotificationDateInterpretation:
-                  UILocalNotificationDateInterpretation.absoluteTime,
-            );
-          } catch (e) {
-            debugPrint(
-                'Failed to schedule alarm for $name at $scheduledDate: $e');
-          }
+          await _zonedScheduleWithFallback(
+            plugin: flutterLocalNotificationsPlugin,
+            id: notificationId,
+            title: title,
+            body: body,
+            scheduledDate: scheduledDate,
+            details: NotificationDetails(android: _buildDoseNotificationDetails()),
+            payload: payload,
+          );
         }
       }
     }
+    await _debugLogPendingNotifications(
+      flutterLocalNotificationsPlugin,
+      'after_reschedule',
+    );
   }
 
   /// Schedules a sample medication notification [seconds] from now WITH

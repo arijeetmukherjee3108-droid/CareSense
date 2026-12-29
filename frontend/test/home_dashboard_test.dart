@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/screens/home_screen.dart';
+import 'package:frontend/screens/meds_calendar_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -33,11 +34,11 @@ void main() {
         ),
       ),
     );
-    await tester.pump();
+    await tester.pumpAndSettle();
 
-    // Sculpted Header
-    expect(find.text('CareSense'), findsWidgets);
-    expect(find.text('Sun, 27 Dec'), findsOneWidget);
+    // Clean single-row Header (no micro-row wordmark or date pill)
+    expect(find.text('CareSense'), findsNothing);
+    expect(find.text('Sun, 27 Dec'), findsNothing);
     expect(find.text('Good afternoon,'), findsOneWidget);
     expect(find.text('Arijeet'), findsOneWidget);
     expect(find.byIcon(Icons.notifications_none_rounded), findsOneWidget);
@@ -59,14 +60,14 @@ void main() {
     expect(find.text('Side effects'), findsOneWidget);
     expect(find.text('Explain a report'), findsOneWidget);
 
-    // Block 4: Compact Health Profile Strip (scroll down inside CustomScrollView)
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -300));
+    // Block 4: Compact Health Profile Strip (scroll down inside ListView)
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
     await tester.pumpAndSettle();
     expect(find.text('Health Profile'), findsOneWidget);
     expect(find.text('Blood group A+ · 1 allergy saved'), findsOneWidget);
 
     // Scroll back up to top for header/card tap checks
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, 300));
+    await tester.drag(find.byType(ListView), const Offset(0, 300));
     await tester.pumpAndSettle();
 
     // Removed AI clichés must not exist
@@ -86,12 +87,12 @@ void main() {
     await tester.tap(find.text('AM').first);
     expect(openedProfile, isTrue);
 
-    // Scroll back up to top so the sculpted header bell is visible
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
+    // Scroll back up to top (header is always anchored!)
+    await tester.drag(find.byType(ListView), const Offset(0, 400));
     await tester.pumpAndSettle();
 
     // Reminders bell opens caught-up modal bottom sheet
-    await tester.tap(find.byIcon(Icons.notifications_none_rounded));
+    await tester.tap(find.byIcon(Icons.notifications_none_rounded).first);
     await tester.pumpAndSettle();
     expect(
       find.text("You're all caught up — no pending reminders"),
@@ -99,12 +100,139 @@ void main() {
     );
   });
 
-  testWidgets('Up Next card marks dose taken and transitions to All caught up', (tester) async {
+  testWidgets('Up Next card marks due dose taken and transitions to All caught up for today', (tester) async {
     final items = [
       ScheduledDoseItem(
         medicationId: 'm1',
         name: 'Dolo 650',
         dosage: '650 mg',
+        slot: 'morning',
+        slotLabel: 'Morning',
+        doseAmount: '1',
+        time24: '08:00',
+        time12: '08:00 AM',
+        scheduledFor: DateTime(2026, 12, 27, 8, 0),
+        status: 'pending',
+      ),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HomeDashboard(
+            displayNameOverride: 'Ananya',
+            nowOverride: DateTime(2026, 12, 27, 9, 51),
+            doseItemsOverride: items,
+            profileOverride: const {},
+            onProfileTap: () {},
+            onOpenMeds: () {},
+            onOpenChat: ({prompt, attachMeds = false}) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('DUE NOW'), findsOneWidget);
+    expect(find.text('Dolo 650'), findsOneWidget);
+    expect(find.text('Mark taken'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(find.text('Add blood group & allergies'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView), const Offset(0, 300));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Mark taken'));
+    await tester.pump();
+
+    expect(find.text("TODAY'S MEDS"), findsOneWidget);
+    expect(find.text('All caught up for today'), findsOneWidget);
+    expect(find.text('1 of 1 doses taken'), findsOneWidget);
+  });
+
+  testWidgets('At 9:51 AM, snoozed 8:00 AM dose takes priority over 9:00 PM dose and stays in dock badge', (tester) async {
+    int? lastBadgeCount;
+    final items = [
+      ScheduledDoseItem(
+        medicationId: 'm-morning',
+        name: 'Amoxyclav',
+        dosage: '625 mg',
+        slot: 'morning',
+        slotLabel: 'Morning',
+        doseAmount: '1',
+        time24: '08:00',
+        time12: '08:00 AM',
+        scheduledFor: DateTime(2026, 12, 27, 8, 0),
+        status: 'snoozed',
+        snoozedUntil: DateTime(2026, 12, 27, 10, 6),
+      ),
+      ScheduledDoseItem(
+        medicationId: 'm-night',
+        name: 'Montelukast',
+        dosage: '10 mg',
+        slot: 'night',
+        slotLabel: 'Night',
+        doseAmount: '1',
+        time24: '21:00',
+        time12: '09:00 PM',
+        scheduledFor: DateTime(2026, 12, 27, 21, 0),
+        status: 'pending',
+      ),
+    ];
+
+    final now = DateTime(2026, 12, 27, 9, 51);
+    expect(countActionableDoses(items, now: now), 2);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HomeDashboard(
+            displayNameOverride: 'Arijeet',
+            nowOverride: now,
+            doseItemsOverride: items,
+            profileOverride: const {},
+            onPendingCountChanged: (c) => lastBadgeCount = c,
+            onProfileTap: () {},
+            onOpenMeds: () {},
+            onOpenChat: ({prompt, attachMeds = false}) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('SNOOZED · 10:06 AM'), findsOneWidget);
+    expect(find.text('Amoxyclav'), findsOneWidget);
+    expect(find.text('Mark taken'), findsOneWidget);
+    expect(lastBadgeCount, 2);
+
+    // High-contrast #1F2B21 button fill
+    final btn = tester.widget<ElevatedButton>(find.byType(ElevatedButton));
+    expect(
+      btn.style?.backgroundColor?.resolve({}),
+      const Color(0xFF1F2B21),
+    );
+  });
+
+  testWidgets('When next dose is >30m away, Mark taken is hidden and missed earlier chip shows', (tester) async {
+    final items = [
+      ScheduledDoseItem(
+        medicationId: 'm-morning',
+        name: 'Amoxyclav',
+        slot: 'morning',
+        slotLabel: 'Morning',
+        doseAmount: '1',
+        time24: '08:00',
+        time12: '08:00 AM',
+        scheduledFor: DateTime(2026, 12, 27, 8, 0),
+        status: 'pending', // >2h overdue at 10:30 AM -> missed
+      ),
+      ScheduledDoseItem(
+        medicationId: 'm-night',
+        name: 'Montelukast',
+        dosage: '10 mg',
         slot: 'night',
         slotLabel: 'Night',
         doseAmount: '1',
@@ -119,8 +247,8 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: HomeDashboard(
-            displayNameOverride: 'Ananya',
-            nowOverride: DateTime(2026, 12, 27, 15, 30),
+            displayNameOverride: 'Arijeet',
+            nowOverride: DateTime(2026, 12, 27, 10, 30),
             doseItemsOverride: items,
             profileOverride: const {},
             onProfileTap: () {},
@@ -130,24 +258,320 @@ void main() {
         ),
       ),
     );
-    await tester.pump();
+    await tester.pumpAndSettle();
 
     expect(find.text('UP NEXT'), findsOneWidget);
-    expect(find.text('Dolo 650'), findsOneWidget);
-    expect(find.text('Mark taken'), findsOneWidget);
+    expect(find.text('1 missed earlier'), findsOneWidget);
+    expect(find.text('Montelukast'), findsOneWidget);
+    expect(find.text('Mark taken'), findsNothing);
+    expect(find.text('View schedule →'), findsOneWidget);
+  });
 
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -300));
+  testWidgets('Two medicines at same slot render grouped title and Log doses CTA when due', (tester) async {
+    final items = [
+      ScheduledDoseItem(
+        medicationId: 'm1',
+        name: 'dgec',
+        slot: 'night',
+        slotLabel: 'Night',
+        doseAmount: '1',
+        time24: '21:00',
+        time12: '09:00 PM',
+        scheduledFor: DateTime(2026, 12, 27, 21, 0),
+        status: 'pending',
+      ),
+      ScheduledDoseItem(
+        medicationId: 'm2',
+        name: 'jssoaj',
+        slot: 'night',
+        slotLabel: 'Night',
+        doseAmount: '1',
+        time24: '21:00',
+        time12: '09:00 PM',
+        scheduledFor: DateTime(2026, 12, 27, 21, 0),
+        status: 'pending',
+      ),
+    ];
+
+    // Upcoming (>30m away): grouped preview with View schedule →
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HomeDashboard(
+            displayNameOverride: 'Arijeet',
+            nowOverride: DateTime(2026, 12, 27, 15, 0),
+            doseItemsOverride: items,
+            profileOverride: const {},
+            onProfileTap: () {},
+            onOpenMeds: () {},
+            onOpenChat: ({prompt, attachMeds = false}) {},
+          ),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
-    expect(find.text('Add blood group & allergies'), findsOneWidget);
 
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, 300));
+    expect(find.text('dgec + 1 more'), findsOneWidget);
+    expect(find.text('09:00 PM · Night'), findsOneWidget);
+    expect(find.text('dgec, jssoaj'), findsOneWidget);
+    expect(find.text('View schedule →'), findsOneWidget);
+    expect(find.text('Mark taken'), findsNothing);
+
+    // Within 30m of slot: shows Log doses → instead of Mark taken
+    bool openedMeds = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HomeDashboard(
+            displayNameOverride: 'Arijeet',
+            nowOverride: DateTime(2026, 12, 27, 20, 45),
+            doseItemsOverride: items,
+            profileOverride: const {},
+            onProfileTap: () {},
+            onOpenMeds: () => openedMeds = true,
+            onOpenChat: ({prompt, attachMeds = false}) {},
+          ),
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Mark taken'));
-    await tester.pump();
+    expect(find.text('dgec + 1 more'), findsOneWidget);
+    expect(find.text('Log doses →'), findsOneWidget);
+    expect(find.text('Mark taken'), findsNothing);
 
-    expect(find.text("TODAY'S MEDS"), findsOneWidget);
-    expect(find.text('All caught up'), findsOneWidget);
-    expect(find.text('1 of 1 doses taken'), findsOneWidget);
+    await tester.tap(find.text('Log doses →'));
+    expect(openedMeds, isTrue);
+  });
+
+  testWidgets("Today's Reminders sheet displays distinct status pills and Open full schedule button", (tester) async {
+    bool openedMeds = false;
+    final now = DateTime(2026, 12, 28, 12, 30);
+    final items = [
+      ScheduledDoseItem(
+        medicationId: 'm1',
+        name: 'Pantoprazole',
+        dosage: '40 mg',
+        slot: 'morning',
+        slotLabel: 'Morning',
+        doseAmount: '1',
+        time24: '08:00',
+        time12: '08:00 AM',
+        scheduledFor: DateTime(2026, 12, 28, 8, 0),
+        status: 'pending', // >2h overdue -> Missed
+      ),
+      ScheduledDoseItem(
+        medicationId: 'm2',
+        name: 'Metformin',
+        dosage: '500 mg',
+        slot: 'afternoon',
+        slotLabel: 'Afternoon',
+        doseAmount: '1',
+        time24: '12:45',
+        time12: '12:45 PM',
+        scheduledFor: DateTime(2026, 12, 28, 12, 45),
+        status: 'pending', // within 30m -> Due
+      ),
+      ScheduledDoseItem(
+        medicationId: 'm3',
+        name: 'Vitamin D',
+        slot: 'evening',
+        slotLabel: 'Evening',
+        doseAmount: '1',
+        time24: '18:00',
+        time12: '06:00 PM',
+        scheduledFor: DateTime(2026, 12, 28, 18, 0),
+        status: 'taken',
+      ),
+      ScheduledDoseItem(
+        medicationId: 'm4',
+        name: 'Montelukast',
+        slot: 'night',
+        slotLabel: 'Night',
+        doseAmount: '1',
+        time24: '21:00',
+        time12: '09:00 PM',
+        scheduledFor: DateTime(2026, 12, 28, 21, 0),
+        status: 'pending', // >30m away -> Upcoming
+      ),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HomeDashboard(
+            displayNameOverride: 'Arijeet',
+            nowOverride: now,
+            doseItemsOverride: items,
+            profileOverride: const {},
+            onProfileTap: () {},
+            onOpenMeds: () => openedMeds = true,
+            onOpenChat: ({prompt, attachMeds = false}) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.notifications_none_rounded).first);
+    await tester.pumpAndSettle();
+
+    expect(find.text("Today's Reminders"), findsOneWidget);
+    expect(
+      find.text('Mon, Dec 28 · 1 missed, 1 due, 1 upcoming'),
+      findsOneWidget,
+    );
+    expect(find.text('Missed'), findsOneWidget);
+    expect(find.text('Due'), findsOneWidget);
+    expect(find.text('Taken'), findsOneWidget);
+    expect(find.text('Upcoming'), findsOneWidget);
+    expect(find.text('08:00 AM · Morning · 1 tablet'), findsOneWidget);
+    expect(find.text('Open full schedule'), findsOneWidget);
+
+    await tester.tap(find.text('Open full schedule'));
+    await tester.pumpAndSettle();
+    expect(openedMeds, isTrue);
+  });
+
+  testWidgets('Home Up Next card, missed earlier chip, and reminder sheet row emit exact MedFocusTarget', (tester) async {
+    MedFocusTarget? lastTarget;
+    int plainOpens = 0;
+    final now = DateTime(2026, 12, 28, 10, 30);
+    final items = [
+      ScheduledDoseItem(
+        medicationId: 'm-morning',
+        name: 'Amoxyclav',
+        slot: 'morning',
+        slotLabel: 'Morning',
+        doseAmount: '1',
+        time24: '08:00',
+        time12: '08:00 AM',
+        scheduledFor: DateTime(2026, 12, 28, 8, 0),
+        status: 'pending', // missed at 10:30 AM
+      ),
+      ScheduledDoseItem(
+        medicationId: 'm-night',
+        name: 'Montelukast',
+        dosage: '10 mg',
+        slot: 'night',
+        slotLabel: 'Night',
+        doseAmount: '1',
+        time24: '21:00',
+        time12: '09:00 PM',
+        scheduledFor: DateTime(2026, 12, 28, 21, 0),
+        status: 'pending',
+      ),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HomeDashboard(
+            displayNameOverride: 'Arijeet',
+            nowOverride: now,
+            doseItemsOverride: items,
+            profileOverride: const {},
+            onProfileTap: () {},
+            onOpenMeds: () => plainOpens++,
+            onOpenMedsTarget: (t) => lastTarget = t,
+            onOpenChat: ({prompt, attachMeds = false}) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Tapping Up Next card targets Montelukast / night
+    await tester.tap(find.text('View schedule →'));
+    expect(lastTarget?.medicationId, 'm-night');
+    expect(lastTarget?.slotKey, 'night');
+    expect(lastTarget?.requestId, 1);
+
+    // Tapping 1 missed earlier chip targets Amoxyclav / morning with new requestId
+    await tester.tap(find.text('1 missed earlier'));
+    expect(lastTarget?.medicationId, 'm-morning');
+    expect(lastTarget?.slotKey, 'morning');
+    expect(lastTarget?.requestId, 2);
+
+    // Tapping a specific row in Today's Reminders targets that exact row
+    await tester.tap(find.byIcon(Icons.notifications_none_rounded).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Amoxyclav').last);
+    await tester.pumpAndSettle();
+    expect(lastTarget?.medicationId, 'm-morning');
+    expect(lastTarget?.slotKey, 'morning');
+    expect(lastTarget?.requestId, 3);
+    expect(plainOpens, 0);
+
+    // Tapping Open full schedule opens Meds normally without a focus target
+    await tester.tap(find.byIcon(Icons.notifications_none_rounded).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open full schedule'));
+    await tester.pumpAndSettle();
+    expect(plainOpens, 1);
+    expect(lastTarget?.requestId, 3);
+  });
+
+  testWidgets('Expired 1:30 PM snoozed dose does not hijack Home hero card at 7:45 PM', (tester) async {
+    int? lastBadgeCount;
+    final now = DateTime(2026, 12, 28, 19, 45);
+    final items = [
+      ScheduledDoseItem(
+        medicationId: 'm-aft',
+        name: 'Combiflam',
+        slot: 'afternoon',
+        slotLabel: 'Afternoon',
+        doseAmount: '1',
+        time24: '13:30',
+        time12: '01:30 PM',
+        scheduledFor: DateTime(2026, 12, 28, 13, 30),
+        status: 'snoozed',
+        snoozedUntil: DateTime(2026, 12, 28, 13, 45), // expired long before 7:45 PM
+      ),
+      ScheduledDoseItem(
+        medicationId: 'm-night',
+        name: 'Montelukast',
+        dosage: '10 mg',
+        slot: 'night',
+        slotLabel: 'Night',
+        doseAmount: '1',
+        time24: '21:00',
+        time12: '09:00 PM',
+        scheduledFor: DateTime(2026, 12, 28, 21, 0),
+        status: 'pending',
+      ),
+    ];
+
+    expect(countActionableDoses(items, now: now), 1);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HomeDashboard(
+            displayNameOverride: 'Arijeet',
+            nowOverride: now,
+            doseItemsOverride: items,
+            profileOverride: const {},
+            onPendingCountChanged: (c) => lastBadgeCount = c,
+            onProfileTap: () {},
+            onOpenMeds: () {},
+            onOpenChat: ({prompt, attachMeds = false}) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('UP NEXT'), findsOneWidget);
+    expect(find.text('Montelukast'), findsOneWidget);
+    expect(find.text('1 missed earlier'), findsOneWidget);
+    expect(find.textContaining('SNOOZED'), findsNothing);
+    expect(lastBadgeCount, 1);
+
+    // Reminders sheet also labels the expired snoozed dose as Missed
+    await tester.tap(find.byIcon(Icons.notifications_none_rounded).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Missed'), findsOneWidget);
+    expect(find.text('Snoozed'), findsNothing);
   });
 }

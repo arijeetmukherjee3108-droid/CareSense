@@ -1,14 +1,48 @@
 import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:frontend/core/app_routes.dart';
+import 'package:frontend/core/home_palette.dart';
+import 'package:frontend/widgets/squishy_card.dart';
+
 import 'ai_first_aid_screen.dart';
 import 'home_screen.dart';
 
-class ResultScreen extends StatelessWidget {
+enum _GradCamViewMode { split, heatmap, original }
+
+const Map<String, String> _kClassNames = {
+  'nv': 'Melanocytic Nevus',
+  'mel': 'Melanoma',
+  'bkl': 'Benign Keratosis-like Lesion',
+  'bcc': 'Basal Cell Carcinoma',
+  'akiec': 'Actinic Keratoses',
+  'vasc': 'Vascular Lesion',
+  'df': 'Dermatofibroma',
+};
+
+const Map<String, String> _kClassPlainLabels = {
+  'nv': 'Common pigmented mole',
+  'mel': 'Pigment-cell skin lesion — prompt check advised',
+  'bkl': 'Non-cancerous age-related or waxy skin growth',
+  'bcc': 'Slow-growing skin lesion — dermatologist check advised',
+  'akiec': 'Sun-damaged rough spot — medical review advised',
+  'vasc': 'Benign blood-vessel skin mark',
+  'df': 'Harmless firm skin bump',
+};
+
+class ResultScreen extends StatefulWidget {
   final String prediction;
   final double confidence;
   final String riskTier;
   final String message;
   final String? heatmapBase64;
+  final String? originalImagePath;
+  final Uint8List? originalImageBytes;
+  final int? age;
+  final String? gender;
+  final String? localization;
 
   const ResultScreen({
     super.key,
@@ -17,330 +51,1188 @@ class ResultScreen extends StatelessWidget {
     required this.riskTier,
     required this.message,
     this.heatmapBase64,
+    this.originalImagePath,
+    this.originalImageBytes,
+    this.age,
+    this.gender,
+    this.localization,
   });
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    
-    // Hardcoding colors to exactly match the mockup design
-    final bgColor = const Color(0xFF111111);
-    final textColor = Colors.white;
-    final subTextColor = Colors.grey[400]!;
-    final cardColor = const Color(0xFF1E2633);
+  State<ResultScreen> createState() => _ResultScreenState();
+}
 
-    Color riskColor;
-    Color riskBgColor;
-    IconData riskIcon;
-    String displayTier;
-    
-    if (riskTier.toLowerCase().contains('high')) {
-      if (confidence >= 0.75) {
-        displayTier = "HIGH RISK";
-        riskColor = const Color(0xFFEF4444); // Red
-        riskBgColor = const Color(0xFF331111);
-        riskIcon = Icons.warning_amber_rounded;
-      } else {
-        displayTier = "POSSIBLE HIGH RISK";
-        riskColor = const Color(0xFFF97316); // Orange
-        riskBgColor = const Color(0xFF431407);
-        riskIcon = Icons.warning_amber_rounded;
-      }
-    } else {
-      if (confidence >= 0.85) {
-        displayTier = "BENIGN";
-        riskColor = const Color(0xFF10B981); // Green
-        riskBgColor = const Color(0xFF064E3B);
-        riskIcon = Icons.check_circle_outline_rounded;
-      } else if (confidence >= 0.50) {
-        displayTier = "LOW/MODERATE";
-        riskColor = const Color(0xFFFDBA74); // Light orange
-        riskBgColor = const Color(0xFF432A15);
-        riskIcon = Icons.info_outline_rounded;
-      } else {
-        displayTier = "UNCERTAIN";
-        riskColor = const Color(0xFF94A3B8); // Slate gray
-        riskBgColor = const Color(0xFF1E293B);
-        riskIcon = Icons.help_outline_rounded;
-      }
+class _ResultScreenState extends State<ResultScreen>
+    with TickerProviderStateMixin {
+  static const Color _researchBannerBg = Color(0xFFF4F5EA);
+  static const Color _deepForest = Color(0xFF1E2B22);
+  static const Color _titleInk = Color(0xFF18241C);
+  static const Color _subtitleInk = Color(0xFF5B685E);
+  static const Color _metaInk = Color(0xFF647066);
+  static const Color _guidanceInk = Color(0xFF334037);
+  static const Color _subtleDivider = Color(0xFFEAEFE3);
+  static const Color _ringTrack = Color(0xFFEEF1E8);
+  static const Color _outlineBorder = Color(0xFFCFD7C5);
+
+  final HomePalette _p = HomePalette.active;
+
+  late final AnimationController _entranceController;
+  late final AnimationController _nudgeController;
+  late final Animation<double> _nudgeAnimation;
+
+  Uint8List? _heatmapBytes;
+  Uint8List? _originalBytes;
+  _GradCamViewMode _viewMode = _GradCamViewMode.split;
+  double _splitFraction = 0.55;
+  bool _crossedMidpoint = false;
+  bool _userDraggedSplit = false;
+  bool _didStartAnimations = false;
+
+  bool get _reduceMotion =>
+      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+  bool get _hasOriginal =>
+      _originalBytes != null && _originalBytes!.isNotEmpty;
+
+  bool get _hasHeatmap => _heatmapBytes != null && _heatmapBytes!.isNotEmpty;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _heatmapBytes = _decodeBase64Safe(widget.heatmapBase64);
+    _originalBytes = _loadOriginalBytes();
+    if (!_hasOriginal) {
+      _viewMode = _GradCamViewMode.heatmap;
     }
 
-    final classNames = {
-      'nv': 'Melanocytic Nevus',
-      'mel': 'Melanoma',
-      'bkl': 'Benign Keratosis-like Lesion',
-      'bcc': 'Basal Cell Carcinoma',
-      'akiec': 'Actinic Keratoses',
-      'vasc': 'Vascular Lesion',
-      'df': 'Dermatofibroma',
-    };
-    
-    final displayName = classNames[prediction] ?? prediction.toUpperCase();
-    final recommendation = riskTier.toLowerCase().contains('high')
-        ? 'Immediate dermatologist consultation is strongly advised.'
-        : 'Routine monitoring recommended. Consult a doctor if you notice any changes.';
+    _entranceController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 560),
+    );
 
-    return Scaffold(
-      backgroundColor: bgColor,
-      appBar: AppBar(
-        title: const Text('Analysis Result', style: TextStyle(fontWeight: FontWeight.bold)),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        foregroundColor: textColor,
-        centerTitle: false,
+    _nudgeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    );
+    _nudgeAnimation = TweenSequence<double>([
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 0.35, end: 0.62)
+            .chain(CurveTween(curve: Curves.easeInOutCubic)),
+        weight: 50,
       ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Container(
-                width: double.infinity,
-                margin: const EdgeInsets.only(bottom: 16),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF2D2210),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.amber[700]!.withValues(alpha: 0.6)),
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 0.62, end: 0.50)
+            .chain(CurveTween(curve: Curves.easeOutCubic)),
+        weight: 50,
+      ),
+    ]).animate(_nudgeController);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_didStartAnimations) {
+      _didStartAnimations = true;
+      if (_reduceMotion) {
+        _entranceController.value = 1.0;
+        _splitFraction = 0.50;
+      } else {
+        _entranceController.forward();
+        if (_hasOriginal && _hasHeatmap) {
+          _nudgeController.forward();
+        }
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _entranceController.dispose();
+    _nudgeController.dispose();
+    super.dispose();
+  }
+
+  Uint8List? _decodeBase64Safe(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    try {
+      return base64Decode(raw.trim());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Uint8List? _loadOriginalBytes() {
+    if (widget.originalImageBytes != null &&
+        widget.originalImageBytes!.isNotEmpty) {
+      return widget.originalImageBytes;
+    }
+    final path = widget.originalImagePath;
+    if (path != null && path.trim().isNotEmpty) {
+      try {
+        final file = File(path);
+        if (file.existsSync()) {
+          return file.readAsBytesSync();
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  String _formatLocation(String raw) {
+    if (raw.isEmpty) return raw;
+    return raw.substring(0, 1).toUpperCase() + raw.substring(1);
+  }
+
+  _VerdictStyle _resolveVerdict() {
+    final conf = widget.confidence.clamp(0.0, 1.0);
+    final isHigh = widget.riskTier.toLowerCase().contains('high');
+
+    if (isHigh) {
+      if (conf >= 0.75) {
+        return const _VerdictStyle(
+          label: 'HIGH RISK',
+          accent: Color(0xFFB84A39),
+          recommendation:
+              'Prompt dermatologist consultation is strongly advised.',
+        );
+      }
+      return const _VerdictStyle(
+        label: 'POSSIBLE HIGH RISK',
+        accent: Color(0xFFB84A39),
+        recommendation:
+            'Prompt dermatologist evaluation is recommended.',
+      );
+    }
+
+    if (conf >= 0.85) {
+      return const _VerdictStyle(
+        label: 'BENIGN',
+        accent: Color(0xFF2E6F4E),
+        recommendation:
+            'Routine monitoring recommended. Consult a doctor if you notice any changes.',
+      );
+    }
+
+    if (conf >= 0.50) {
+      return const _VerdictStyle(
+        label: 'LOW / MODERATE',
+        accent: Color(0xFFC28228),
+        recommendation:
+            'Routine monitoring recommended. Consult a doctor if you notice any changes.',
+      );
+    }
+
+    return const _VerdictStyle(
+      label: 'UNCERTAIN',
+      accent: Color(0xFFC28228),
+      recommendation:
+          'Confidence is low — consider a clearer photo or a dermatologist check.',
+    );
+  }
+
+  Widget _buildStaggeredBlock({
+    required int index,
+    required Widget child,
+    double slideY = 0.06,
+  }) {
+    final start = (index * 0.11).clamp(0.0, 0.5);
+    final end = (start + 0.50).clamp(0.0, 1.0);
+    final animation = CurvedAnimation(
+      parent: _entranceController,
+      curve: Interval(start, end, curve: Curves.easeOutCubic),
+    );
+    return AnimatedBuilder(
+      animation: animation,
+      child: child,
+      builder: (_, inner) {
+        final t = animation.value;
+        return Opacity(
+          opacity: t.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(0, (1 - t) * (slideY * 220)),
+            child: inner,
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildHeader(BuildContext context) {
+    final topPadding = MediaQuery.paddingOf(context).top;
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.fromLTRB(10, topPadding + 8, 16, 14),
+      decoration: BoxDecoration(
+        color: _p.surface,
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(24)),
+        border: Border(bottom: BorderSide(color: _p.border, width: 1)),
+        boxShadow: [
+          BoxShadow(
+            color: _p.inkPrimary.withValues(alpha: 0.045),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              Navigator.maybePop(context);
+            },
+            icon: Icon(Icons.arrow_back_rounded, color: _p.inkPrimary),
+            tooltip: 'Back',
+          ),
+          const SizedBox(width: 2),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Analysis Result',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: _p.inkPrimary,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                  ),
                 ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(Icons.science_outlined, size: 18, color: Colors.amber[400]),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Experimental — Trained on HAM10000 dermoscopic images, not validated for standard phone photos. For educational use only.',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.amber[200],
-                        ),
-                      ),
-                    ),
-                  ],
+                const SizedBox(height: 1),
+                Text(
+                  'Skin Spot Check',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: _p.inkSecondary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildResearchNotice() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+      decoration: BoxDecoration(
+        color: _researchBannerBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _p.border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(
+              Icons.science_outlined,
+              size: 14,
+              color: _p.accentDeep,
+            ),
+          ),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Text(
+              'Research preview · Trained on HAM10000 dermoscopic images (not validated for phone photos).',
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.3,
+                fontWeight: FontWeight.w500,
+                color: _p.inkSecondary,
               ),
-              const SizedBox(height: 10),
-              
-              Container(
-                padding: const EdgeInsets.all(24),
-                decoration: BoxDecoration(
-                  color: riskBgColor,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(riskIcon, size: 56, color: riskColor),
-              ),
-              const SizedBox(height: 24),
-              Text(
-                displayTier,
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w900,
-                  color: riskColor,
-                  letterSpacing: 1.2,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'AI Confidence: ${(confidence * 100).toStringAsFixed(1)}%',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w500,
-                  color: subTextColor,
-                ),
-              ),
-              const SizedBox(height: 40),
-              
-              Container(
-                padding: const EdgeInsets.all(24),
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  color: cardColor,
-                  borderRadius: BorderRadius.circular(24),
-                  boxShadow: [
-                    if (!isDark)
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.05),
-                        blurRadius: 20,
-                        offset: const Offset(0, 10),
-                      )
-                  ],
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      'MOST LIKELY MATCH',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: const Color(0xFF9EACB9),
-                        letterSpacing: 1.5,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      displayName,
-                      style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w900,
-                        color: textColor,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 24),
-                    Divider(color: Colors.white.withOpacity(0.1)),
-                    const SizedBox(height: 24),
-                    Text(
-                      message,
-                      style: TextStyle(
-                        fontSize: 15,
-                        height: 1.5,
-                        color: textColor,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 24),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-                      decoration: BoxDecoration(
-                        color: riskBgColor,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeroCard(
+    _VerdictStyle verdict,
+    String displayName,
+    String plainLabel,
+  ) {
+    final conf = widget.confidence.clamp(0.0, 1.0);
+    final metaParts = <String>[
+      if (widget.age != null && widget.age! > 0) '${widget.age} yrs',
+      if (widget.gender != null && widget.gender!.trim().isNotEmpty)
+        widget.gender!.trim(),
+      if (widget.localization != null && widget.localization!.trim().isNotEmpty)
+        _formatLocation(widget.localization!.trim()),
+    ];
+
+    return SquishyCard(
+      pressedScale: 0.98,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: _p.border),
+          boxShadow: [
+            BoxShadow(
+              color: _p.inkPrimary.withValues(alpha: 0.04),
+              blurRadius: 14,
+              offset: const Offset(0, 5),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Editorial asymmetric split row
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Status kicker (no pill/box)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.medical_information_outlined, color: riskColor, size: 24),
-                          const SizedBox(width: 16),
-                          Expanded(
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: verdict.accent,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 7),
+                          Flexible(
                             child: Text(
-                              recommendation,
+                              verdict.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
-                                color: riskColor,
-                                height: 1.4,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: verdict.accent,
+                                letterSpacing: 1.1,
                               ),
                             ),
                           ),
                         ],
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              
-              if (heatmapBase64 != null) ...[
-                const SizedBox(height: 40),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'AI Attention Map (Grad-CAM)',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: textColor,
-                    ),
+                      const SizedBox(height: 6),
+                      Text(
+                        displayName,
+                        style: const TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          color: _titleInk,
+                          letterSpacing: -0.4,
+                          height: 1.15,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        plainLabel,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          color: _subtitleInk,
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 16),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: Image.memory(
-                    base64Decode(heatmapBase64!),
-                    width: double.infinity,
-                    height: 250,
-                    fit: BoxFit.cover,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.info_outline, size: 16, color: subTextColor),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Red areas indicate AI focus zones.',
-                      style: TextStyle(fontSize: 13, color: subTextColor),
+                const SizedBox(width: 14),
+                // Compact 94x94 animated confidence ring
+                SizedBox(
+                  width: 94,
+                  height: 94,
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween<double>(
+                      begin: _reduceMotion ? conf : 0.0,
+                      end: conf,
                     ),
-                  ],
-                ),
-              ],
-              
-              const SizedBox(height: 36),
-              SizedBox(
-                width: double.infinity,
-                height: 54,
-                child: ElevatedButton.icon(
-                  onPressed: () {
-                    final Map<String, dynamic> screeningContext = {
-                      'predicted_class': prediction,
-                      'confidence': confidence,
-                      'risk_level': riskTier,
-                    };
-                    final String prompt =
-                        'Explain what $displayName (${prediction.toUpperCase()}) means, '
-                        'how to interpret this screening result, and what questions I should ask a dermatologist.';
-
-                    final handled = HomeScreen.openChatWithContext(
-                      prompt: prompt,
-                      category: 'dermatology',
-                      screeningContext: screeningContext,
-                      attachMeds: false,
-                    );
-                    if (handled) {
-                      Navigator.of(context).popUntil((route) => route.isFirst);
-                    } else {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => AIFirstAidScreen(
-                            initialPrompt: prompt,
-                            initialCategory: 'dermatology',
-                            screeningContext: screeningContext,
+                    duration: _reduceMotion
+                        ? Duration.zero
+                        : const Duration(milliseconds: 900),
+                    curve: Curves.easeOutCubic,
+                    builder: (_, animatedValue, _) {
+                      return CustomPaint(
+                        painter: _ConfidenceRingPainter(
+                          progress: animatedValue,
+                          accentColor: verdict.accent,
+                          trackColor: _ringTrack,
+                        ),
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(13),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '${(animatedValue * 100).toStringAsFixed(1)}%',
+                                    style: const TextStyle(
+                                      fontSize: 17,
+                                      height: 1.05,
+                                      fontWeight: FontWeight.w800,
+                                      color: _titleInk,
+                                      letterSpacing: -0.3,
+                                      fontFeatures: [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  const Text(
+                                    'CONFIDENCE',
+                                    style: TextStyle(
+                                      fontSize: 8.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: _metaInk,
+                                      letterSpacing: 0.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                       );
-                    }
-                  },
-                  icon: const Icon(Icons.smart_toy_rounded, size: 20),
-                  label: const Text(
-                    'Ask AI about this result',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF126E68),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    elevation: 0,
+                    },
                   ),
                 ),
+              ],
+            ),
+
+            // Typographic metadata line (no chips/boxes)
+            if (metaParts.isNotEmpty) ...[
+              Container(
+                height: 1,
+                width: double.infinity,
+                margin: const EdgeInsets.symmetric(vertical: 14),
+                color: _subtleDivider,
+              ),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.person_outline_rounded,
+                    size: 14,
+                    color: _metaInk,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      metaParts.join('  ·  '),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: _metaInk,
+                      ),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                height: 56,
-                child: ElevatedButton(
-                  onPressed: () {
-                    Navigator.of(context).popUntil((route) => route.isFirst);
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF6366F1), // Bright purple from mockup
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    elevation: 0,
+            ] else
+              const SizedBox(height: 16),
+
+            // Left accent bar guidance note (no inner box)
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    width: 3,
+                    decoration: BoxDecoration(
+                      color: verdict.accent,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
                   ),
-                  child: const Text('Back to Dashboard', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Text(
+                      '${verdict.recommendation} Informational only — not a medical diagnosis.',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        height: 1.4,
+                        fontWeight: FontWeight.w500,
+                        color: _guidanceInk,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openZoomableHeatmap() {
+    if (!_hasHeatmap) return;
+    HapticFeedback.selectionClick();
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.82),
+      builder: (dialogContext) => GestureDetector(
+        onTap: () => Navigator.pop(dialogContext),
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: Stack(
+            children: [
+              Center(
+                child: InteractiveViewer(
+                  minScale: 1.0,
+                  maxScale: 4.0,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: Image.memory(
+                      _heatmapBytes!,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(height: 20),
+              Positioned(
+                top: MediaQuery.paddingOf(dialogContext).top + 12,
+                right: 16,
+                child: IconButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.16),
+                  ),
+                  icon: const Icon(Icons.close_rounded, color: Colors.white),
+                ),
+              ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  Widget _buildModePill(_GradCamViewMode mode, String label) {
+    final selected = _viewMode == mode;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        if (_viewMode == mode) return;
+        HapticFeedback.selectionClick();
+        setState(() => _viewMode = mode);
+      },
+      child: AnimatedContainer(
+        duration:
+            _reduceMotion ? Duration.zero : const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? _deepForest : _p.surface,
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(
+            color: selected ? _deepForest : _p.border,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? _p.surface : _p.inkSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCornerTag(String text) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: _deepForest.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+          color: _p.surface,
+          letterSpacing: 0.2,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSplitComparator(double fraction) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final dividerX = width * fraction;
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: (_) {
+            if (!_userDraggedSplit) {
+              _userDraggedSplit = true;
+              _nudgeController.stop();
+            }
+          },
+          onHorizontalDragUpdate: (details) {
+            if (width <= 0) return;
+            final next = (details.localPosition.dx / width).clamp(0.05, 0.95);
+            final nowPastMid = next >= 0.5;
+            if (nowPastMid != _crossedMidpoint) {
+              _crossedMidpoint = nowPastMid;
+              HapticFeedback.selectionClick();
+            }
+            setState(() => _splitFraction = next);
+          },
+          child: SizedBox(
+            height: 230,
+            width: double.infinity,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // Base layer: Grad-CAM Heatmap
+                Image.memory(
+                  _heatmapBytes!,
+                  fit: BoxFit.cover,
+                ),
+                // Top layer: Original clipped horizontally
+                ClipRect(
+                  clipper: _HorizontalSplitClipper(fraction),
+                  child: Image.memory(
+                    _originalBytes!,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+                // Subtle corner micro-tags
+                Positioned(
+                  top: 10,
+                  left: 10,
+                  child: _buildCornerTag('Original'),
+                ),
+                Positioned(
+                  top: 10,
+                  right: 10,
+                  child: _buildCornerTag('AI Focus'),
+                ),
+                // Divider line
+                Positioned(
+                  left: dividerX - 1,
+                  top: 0,
+                  bottom: 0,
+                  child: Container(
+                    width: 2,
+                    color: Colors.white.withValues(alpha: 0.92),
+                  ),
+                ),
+                // Circular drag handle
+                Positioned(
+                  left: dividerX - 18,
+                  top: (230 - 36) / 2,
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: _p.border,
+                        width: 1,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.22),
+                          blurRadius: 10,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
+                    ),
+                    child: Icon(
+                      Icons.swap_horiz_rounded,
+                      size: 19,
+                      color: _deepForest,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildGradCamCard() {
+    Widget visual;
+    if (_hasOriginal && _viewMode == _GradCamViewMode.split) {
+      visual = AnimatedBuilder(
+        animation: _nudgeController,
+        builder: (_, _) {
+          final activeFraction = (!_userDraggedSplit &&
+                  !_reduceMotion &&
+                  _nudgeController.isAnimating)
+              ? _nudgeAnimation.value
+              : _splitFraction;
+          return _buildSplitComparator(activeFraction);
+        },
+      );
+    } else if (_hasOriginal && _viewMode == _GradCamViewMode.original) {
+      visual = SizedBox(
+        height: 230,
+        width: double.infinity,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Image.memory(_originalBytes!, fit: BoxFit.cover),
+            Positioned(
+              top: 10,
+              left: 10,
+              child: _buildCornerTag('Original'),
+            ),
+          ],
+        ),
+      );
+    } else {
+      visual = GestureDetector(
+        onTap: _openZoomableHeatmap,
+        child: SizedBox(
+          height: 230,
+          width: double.infinity,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Image.memory(_heatmapBytes!, fit: BoxFit.cover),
+              Positioned(
+                top: 10,
+                right: 10,
+                child: _buildCornerTag('AI Focus'),
+              ),
+              if (!_hasOriginal)
+                Positioned(
+                  bottom: 10,
+                  right: 10,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _deepForest.withValues(alpha: 0.78),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.zoom_in_rounded,
+                          size: 13,
+                          color: _p.surface,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Tap to zoom',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: _p.surface,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return SquishyCard(
+      pressedScale: 0.985,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: _p.border),
+          boxShadow: [
+            BoxShadow(
+              color: _p.inkPrimary.withValues(alpha: 0.04),
+              blurRadius: 14,
+              offset: const Offset(0, 5),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  'AI Attention Map (Grad-CAM)',
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w800,
+                    color: _p.inkPrimary,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+                if (_hasOriginal)
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      _buildModePill(_GradCamViewMode.split, 'Split'),
+                      _buildModePill(_GradCamViewMode.heatmap, 'Heatmap'),
+                      _buildModePill(_GradCamViewMode.original, 'Original'),
+                    ],
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: RepaintBoundary(child: visual),
+            ),
+            const SizedBox(height: 14),
+            // Thermal attention legend bar
+            Container(
+              height: 8,
+              width: double.infinity,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(99),
+                gradient: const LinearGradient(
+                  colors: [
+                    Color(0xFF3B4CC0),
+                    Color(0xFF2AB7CA),
+                    Color(0xFFF4D35E),
+                    Color(0xFFD93829),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Low focus',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: _p.inkMuted,
+                  ),
+                ),
+                Text(
+                  'High AI focus',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: _p.inkSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openAiChat(String displayName) {
+    final key = widget.prediction.toLowerCase();
+    final verdict = _resolveVerdict();
+    final plainLabel = _kClassPlainLabels[key];
+    final Map<String, dynamic> skinContext = {
+      'predicted_class': widget.prediction,
+      'predicted_label': displayName,
+      'description': ?plainLabel,
+      'risk_level': widget.riskTier,
+      'status': verdict.label,
+      'confidence': widget.confidence,
+      if (widget.age != null && widget.age! > 0) 'age': widget.age,
+      if (widget.gender != null && widget.gender!.trim().isNotEmpty)
+        'gender': widget.gender!.trim(),
+      if (widget.localization != null && widget.localization!.trim().isNotEmpty)
+        'body_location': _formatLocation(widget.localization!.trim()),
+      'guidance': verdict.recommendation,
+    };
+
+    final handled = HomeScreen.openChatWithContext(
+      prompt: null,
+      category: 'dermatology',
+      screeningContext: skinContext,
+      attachMeds: false,
+    );
+    if (handled) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    } else {
+      Navigator.push(
+        context,
+        CareSensePageRoute(
+          builder: (context) => AIFirstAidScreen(
+            initialCategory: 'dermatology',
+            screeningContext: skinContext,
+          ),
+        ),
+      );
+    }
+  }
+
+  Widget _buildBottomActionBar(String displayName) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border(top: BorderSide(color: _p.border, width: 1)),
+        boxShadow: [
+          BoxShadow(
+            color: _p.inkPrimary.withValues(alpha: 0.05),
+            blurRadius: 14,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+          child: Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: SquishyCard(
+                  pressedScale: 0.96,
+                  selectionHaptic: true,
+                  onTap: () =>
+                      Navigator.of(context).popUntil((route) => route.isFirst),
+                  child: Container(
+                    height: 50,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: _outlineBorder,
+                        width: 1.2,
+                      ),
+                    ),
+                    child: const Text(
+                      'Done',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: _deepForest,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 7,
+                child: SquishyCard(
+                  pressedScale: 0.97,
+                  lightHaptic: true,
+                  onTap: () => _openAiChat(displayName),
+                  child: Container(
+                    height: 50,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: _deepForest,
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: [
+                        BoxShadow(
+                          color: _deepForest.withValues(alpha: 0.16),
+                          blurRadius: 12,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.chat_bubble_outline_rounded,
+                          size: 17,
+                          color: Colors.white,
+                        ),
+                        SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'Ask AI about result',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final key = widget.prediction.toLowerCase();
+    final displayName = _kClassNames[key] ?? widget.prediction.toUpperCase();
+    final plainLabel = _kClassPlainLabels[key] ??
+        'Predicted skin pattern — consult a dermatologist for evaluation.';
+    final verdict = _resolveVerdict();
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+      ),
+      child: Scaffold(
+        backgroundColor: _p.canvas,
+        body: Column(
+          children: [
+            _buildHeader(context),
+            Expanded(
+              child: SingleChildScrollView(
+                physics: const BouncingScrollPhysics(
+                  parent: AlwaysScrollableScrollPhysics(),
+                ),
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildStaggeredBlock(
+                      index: 0,
+                      child: _buildResearchNotice(),
+                    ),
+                    const SizedBox(height: 14),
+                    _buildStaggeredBlock(
+                      index: 1,
+                      child: _buildHeroCard(verdict, displayName, plainLabel),
+                    ),
+                    if (_hasHeatmap) ...[
+                      const SizedBox(height: 14),
+                      _buildStaggeredBlock(
+                        index: 2,
+                        child: _buildGradCamCard(),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            _buildBottomActionBar(displayName),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _VerdictStyle {
+  final String label;
+  final Color accent;
+  final String recommendation;
+
+  const _VerdictStyle({
+    required this.label,
+    required this.accent,
+    required this.recommendation,
+  });
+}
+
+class _ConfidenceRingPainter extends CustomPainter {
+  final double progress;
+  final Color accentColor;
+  final Color trackColor;
+
+  const _ConfidenceRingPainter({
+    required this.progress,
+    required this.accentColor,
+    required this.trackColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (size.shortestSide / 2) - 3.5;
+
+    // Track ring
+    final trackPaint = Paint()
+      ..color = trackColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 5.5
+      ..strokeCap = StrokeCap.round;
+    canvas.drawCircle(center, radius, trackPaint);
+
+    // Progress arc sweeping clockwise from 12 o'clock
+    final clamped = progress.clamp(0.0, 1.0);
+    if (clamped > 0) {
+      final arcPaint = Paint()
+        ..color = accentColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 5.5
+        ..strokeCap = StrokeCap.round;
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius),
+        -1.5707963267948966, // -pi/2
+        6.283185307179586 * clamped, // 2*pi * progress
+        false,
+        arcPaint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ConfidenceRingPainter oldDelegate) {
+    return oldDelegate.progress != progress ||
+        oldDelegate.accentColor != accentColor ||
+        oldDelegate.trackColor != trackColor;
+  }
+}
+
+class _HorizontalSplitClipper extends CustomClipper<Rect> {
+  final double fraction;
+
+  const _HorizontalSplitClipper(this.fraction);
+
+  @override
+  Rect getClip(Size size) {
+    return Rect.fromLTWH(0, 0, size.width * fraction.clamp(0.0, 1.0), size.height);
+  }
+
+  @override
+  bool shouldReclip(covariant _HorizontalSplitClipper oldClipper) {
+    return oldClipper.fraction != fraction;
   }
 }

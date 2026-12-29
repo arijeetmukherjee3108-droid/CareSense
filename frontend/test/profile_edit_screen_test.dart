@@ -166,11 +166,53 @@ void main() {
     expect(find.text('Default dose times'), findsNothing);
     expect(find.text('Save Changes'), findsOneWidget);
 
-    // Saving pops with true and shows confirmation snackbar
+    // Saving pops with true and shows bottom-floating swipeable toast
     await tester.tap(find.text('Save Changes'));
     await tester.pumpAndSettle();
 
     expect(poppedResult, isTrue);
     expect(find.text('OpenEdit'), findsOneWidget);
+    expect(find.text('Health profile updated'), findsOneWidget);
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.close_rounded), findsNothing);
+    // Verify toast floats near the bottom rather than covering headers.
+    final toastY = tester.getCenter(find.text('Health profile updated')).dy;
+    final screenHeight = tester.view.physicalSize.height / tester.view.devicePixelRatio;
+    expect(toastY, greaterThan(screenHeight * 0.5));
+
+    // Swipe downward to dismiss
+    await tester.drag(find.text('Health profile updated'), const Offset(0, 120));
+    await tester.pumpAndSettle();
+    expect(find.text('Health profile updated'), findsNothing);
+  });
+
+  testWidgets('Add custom allergy dialog adds chip cleanly with zero assertion errors', (
+    tester,
+  ) async {
+    await tester.pumpWidget(buildSubject());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Add custom').first);
+    await tester.pumpAndSettle();
+
+    // Tapping Add with empty input shows inline error and keeps dialog open
+    await tester.tap(find.text('Add'));
+    await tester.pump();
+    expect(find.text('Please enter a drug allergy'), findsOneWidget);
+    expect(find.text('Add drug allergy'), findsOneWidget);
+
+    // Entering valid text clears error and adds the chip cleanly
+    await tester.enterText(find.byType(TextField), 'Ibuprofen');
+    await tester.pump();
+    expect(find.text('Please enter a drug allergy'), findsNothing);
+
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ibuprofen'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

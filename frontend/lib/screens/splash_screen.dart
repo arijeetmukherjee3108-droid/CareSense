@@ -27,20 +27,19 @@ class SplashScreen extends StatefulWidget {
 class _SplashScreenState extends State<SplashScreen>
     with TickerProviderStateMixin {
   static const Color _bgWhite = Color(0xFFFFFFFF);
-  static const Color _coralPrimary = Color(0xFFE11D48);
-  static const Color _coralLight = Color(0xFFFB7185);
-  static const Color _roseGlow = Color(0xFFFDA4AF);
-  static const Color _blushAura = Color(0xFFFFE4E6);
-  static const Color _blushSurface = Color(0xFFFFF1F2);
-  static const Color _midnightNavy = Color(0xFF0F172A);
-  static const Color _taglineNavy = Color(0xFF1E293B);
-  static const Color _coolSlate = Color(0xFF64748B);
-  static const Color _trackSlate = Color(0xFFF1F5F9);
+  static const Color _coralPrimary = Color(0xFF4D6B4B);
+  static const Color _coralLight = Color(0xFF789575);
+  static const Color _roseGlow = Color(0xFF93AE90);
+  static const Color _blushAura = Color(0xFFECEFD9);
+  static const Color _blushSurface = Color(0xFFFAFBF7);
+  static const Color _midnightNavy = Color(0xFF1F2B21);
+  static const Color _taglineNavy = Color(0xFF1F2B21);
+  static const Color _coolSlate = Color(0xFF58695A);
+  static const Color _trackSlate = Color(0xFFD4DAC2);
 
   late final AnimationController _mainController;
   late final AnimationController _breathController;
 
-  late final Animation<double> _glowScale;
   late final Animation<double> _emblemScale;
   late final Animation<double> _emblemOpacity;
   late final Animation<double> _pulseDraw;
@@ -50,6 +49,15 @@ class _SplashScreenState extends State<SplashScreen>
 
   Timer? _navTimer;
   bool _navigated = false;
+  bool _didPrecacheAssets = false;
+
+  static const List<String> _precachedAssets = [
+    'assets/images/rx_scan.png',
+    'assets/images/meds_pill.png',
+    'assets/images/skin_check.png',
+    'assets/images/health_chat.png',
+    'assets/images/skin_spot_upload.png',
+  ];
 
   @override
   void initState() {
@@ -66,10 +74,6 @@ class _SplashScreenState extends State<SplashScreen>
     )..repeat(reverse: true);
 
     // 0.0s – 0.8s (0.00 – 0.25 of 3.2s)
-    _glowScale = CurvedAnimation(
-      parent: _mainController,
-      curve: const Interval(0.0, 0.28, curve: Curves.easeOutCubic),
-    );
     _emblemScale = CurvedAnimation(
       parent: _mainController,
       curve: const Interval(0.0, 0.26, curve: Curves.easeOutBack),
@@ -106,6 +110,20 @@ class _SplashScreenState extends State<SplashScreen>
 
     _mainController.forward();
     _navTimer = Timer(widget.splashDuration, _navigateNext);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_didPrecacheAssets) return;
+    _didPrecacheAssets = true;
+    for (final path in _precachedAssets) {
+      precacheImage(
+        AssetImage(path),
+        context,
+        onError: (_, _) {},
+      );
+    }
   }
 
   Widget _resolveNextScreen(BuildContext context) {
@@ -170,31 +188,6 @@ class _SplashScreenState extends State<SplashScreen>
         backgroundColor: _bgWhite,
         body: Stack(
           children: [
-            // Subtle radial blush aura behind the brand lockup
-            Positioned.fill(
-              child: AnimatedBuilder(
-                animation: Listenable.merge([_glowScale, _breathController]),
-                builder: (context, _) {
-                  final scale = 0.65 + (_glowScale.value * 0.42);
-                  final breath = 0.40 + (_breathController.value * 0.10);
-                  return DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: RadialGradient(
-                        center: const Alignment(0, -0.04),
-                        radius: 0.72 * scale,
-                        colors: [
-                          _blushAura.withValues(alpha: breath),
-                          _blushSurface.withValues(alpha: breath * 0.45),
-                          Colors.transparent,
-                        ],
-                        stops: const [0.0, 0.48, 1.0],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-
             // Signature oversized faint watermark tucked off bottom-left
             Positioned(
               left: -88,
@@ -484,7 +477,7 @@ class _CareSenseEmblemPainter extends CustomPainter {
       ..shader = const LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [Color(0xFFFB7185), Color(0xFFE11D48)],
+        colors: [Color(0xFF789575), Color(0xFF4D6B4B)],
       ).createShader(Offset.zero & size);
     if (isWatermark) {
       borderPaint.shader = null;

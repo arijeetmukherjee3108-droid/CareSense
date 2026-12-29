@@ -1,11 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' show PathMetric;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:frontend/core/api_constants.dart';
+import 'package:frontend/core/home_palette.dart';
+import 'package:frontend/services/medication_safety_checker.dart';
 import 'package:frontend/services/notification_service.dart';
 import 'package:frontend/services/sync_service.dart';
+import 'package:frontend/widgets/care_sense_toast.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -33,6 +38,16 @@ class _EditableMedication {
   String mealTiming; // before_meal | after_meal | with_meal | any
   final Set<String> unclearFields;
   String? warningNote;
+  bool isCustomDuration;
+  String? acknowledgedConflictKey;
+
+  static const List<int> presetDurations = [3, 5, 7, 14];
+
+  bool isConflictAcknowledged(List<MedicationSafetyAlert> alerts) {
+    if (alerts.isEmpty || acknowledgedConflictKey == null) return false;
+    return acknowledgedConflictKey ==
+        MedicationSafetyChecker.buildAckKey(nameController.text, alerts);
+  }
 
   _EditableMedication({
     required this.id,
@@ -47,17 +62,23 @@ class _EditableMedication {
     this.mealTiming = 'any',
     required this.unclearFields,
     this.warningNote,
+    bool? isCustomDuration,
   })  : nameController = TextEditingController(text: name),
         dosageController = TextEditingController(text: dosage),
         durationController = TextEditingController(
           text: (durationDays != null && durationDays > 0)
               ? durationDays.toString()
               : '',
-        );
+        ),
+        isCustomDuration = isCustomDuration ??
+            (durationDays != null &&
+                durationDays > 0 &&
+                !presetDurations.contains(durationDays));
 
   factory _EditableMedication.fromJson(Map<String, dynamic> rawJson) {
     final json = NotificationService.normalizeMedication(rawJson);
-    final String scheduleType = (json['schedule_type'] ?? 'needs_review').toString();
+    final String scheduleType =
+        (json['schedule_type'] ?? 'needs_review').toString();
     final Map<String, String> slotTimes = Map<String, String>.from(
       NotificationService.defaultSlotTimes,
     );
@@ -74,7 +95,8 @@ class _EditableMedication {
       for (final s in NotificationService.validSlots) s: false,
     };
     final Map<String, TextEditingController> slotDoseControllers = {
-      for (final s in NotificationService.validSlots) s: TextEditingController(text: '1'),
+      for (final s in NotificationService.validSlots)
+        s: TextEditingController(text: '1'),
     };
 
     if (scheduleType == 'daily' && json['slot_doses'] is Map) {
@@ -102,7 +124,8 @@ class _EditableMedication {
       id: id,
       name: (json['name'] ?? '').toString(),
       dosage: (json['dosage'] ?? '').toString(),
-      durationDays: NotificationService.parseNullableDurationDays(json['duration_days']),
+      durationDays:
+          NotificationService.parseNullableDurationDays(json['duration_days']),
       selectedSlots: selectedSlots,
       slotDoseControllers: slotDoseControllers,
       slotTimes: slotTimes,
@@ -137,7 +160,9 @@ class _EditableMedication {
 
     final int? durationDays = isAsNeeded
         ? null
-        : NotificationService.parseNullableDurationDays(durationController.text.trim());
+        : NotificationService.parseNullableDurationDays(
+            durationController.text.trim(),
+          );
 
     final String dosageText = dosageController.text.trim();
     final List<String> remainingUnclear = [];
@@ -148,7 +173,9 @@ class _EditableMedication {
     }
 
     final String timeSummary = finalScheduleType == 'daily'
-        ? slotDoses.keys.map((s) => slotTimes[s] ?? NotificationService.defaultSlotTimes[s]!).join(', ')
+        ? slotDoses.keys
+            .map((s) => slotTimes[s] ?? NotificationService.defaultSlotTimes[s]!)
+            .join(', ')
         : (finalScheduleType == 'as_needed' ? 'As Needed (SOS)' : 'Needs review');
 
     return {
@@ -159,7 +186,10 @@ class _EditableMedication {
       'frequency': finalScheduleType == 'as_needed'
           ? 'SOS (As Needed)'
           : slotDoses.entries
-              .map((e) => '${NotificationService.formatSlotLabel(e.key)}: ${e.value}')
+              .map(
+                (e) =>
+                    '${NotificationService.formatSlotLabel(e.key)}: ${e.value}',
+              )
               .join(', '),
       'schedule_type': finalScheduleType,
       'slot_doses': slotDoses,
@@ -194,13 +224,89 @@ class PrescriptionScreen extends StatefulWidget {
 }
 
 class _PrescriptionScreenState extends State<PrescriptionScreen> {
-  File? _image;
+  static const Color _privacyBg = Color(0xFFF4F5EA);
+  static const Color _reviewPillBg = Color(0xFFFDF3E1);
+  static const Color _reviewAmber = Color(0xFF9A6316);
+  static const Color _flagBorderAmber = Color(0xFFC68A2B);
+
+  final HomePalette _p = HomePalette.active;
   final ImagePicker _picker = ImagePicker();
+  final List<_EditableMedication> _draftMeds = [];
+
+  File? _image;
   bool _isLoading = false;
   bool _isSaving = false;
+  bool _didAttemptSave = false;
   String? _errorMessage;
   String? _validationError;
-  final List<_EditableMedication> _draftMeds = [];
+  List<String> _userAllergies = const [];
+  List<String> _userConditions = const [];
+  Map<String, String> _savedDefaultSlotTimes =
+      Map<String, String>.from(NotificationService.defaultSlotTimes);
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDefaultSlotTimes();
+    _loadHealthProfile();
+  }
+
+  Future<void> _loadHealthProfile() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      try {
+        await prefs.reload();
+      } catch (_) {}
+      final profile = await SyncService.loadLocalProfile();
+      final rawAllergies = profile['drug_allergies'];
+      final rawConditions = profile['health_conditions'];
+      final allergies = rawAllergies is List
+          ? rawAllergies
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty && e.toLowerCase() != 'none')
+              .toList()
+          : <String>[];
+      final conditions = rawConditions is List
+          ? rawConditions
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty && e.toLowerCase() != 'none')
+              .toList()
+          : <String>[];
+      if (!mounted) return;
+      setState(() {
+        _userAllergies = allergies;
+        _userConditions = conditions;
+      });
+    } catch (_) {}
+  }
+
+  List<MedicationSafetyAlert> _alertsForMed(_EditableMedication med) {
+    return MedicationSafetyChecker.check(
+      medicineName: med.nameController.text,
+      drugAllergies: _userAllergies,
+      healthConditions: _userConditions,
+    );
+  }
+
+  Future<void> _loadDefaultSlotTimes() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final morning = prefs.getString('morning_dose_time');
+      final afternoon = prefs.getString('afternoon_dose_time');
+      final evening = prefs.getString('evening_dose_time');
+      final night = prefs.getString('night_dose_time');
+      if (!mounted) return;
+      setState(() {
+        _savedDefaultSlotTimes = {
+          'morning': morning ?? NotificationService.defaultSlotTimes['morning']!,
+          'afternoon':
+              afternoon ?? NotificationService.defaultSlotTimes['afternoon']!,
+          'evening': evening ?? NotificationService.defaultSlotTimes['evening']!,
+          'night': night ?? NotificationService.defaultSlotTimes['night']!,
+        };
+      });
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -216,6 +322,16 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
     }
     _draftMeds.clear();
     _validationError = null;
+    _didAttemptSave = false;
+  }
+
+  String _formatTime12Short(String hhmm) {
+    final parts = hhmm.split(':');
+    final h = int.tryParse(parts[0]) ?? 8;
+    final m = parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
+    final suffix = h >= 12 ? 'PM' : 'AM';
+    final h12 = h % 12 == 0 ? 12 : h % 12;
+    return '$h12:${m.toString().padLeft(2, '0')} $suffix';
   }
 
   Future<void> _pickImage(ImageSource source) async {
@@ -227,6 +343,175 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
         _clearDrafts();
       });
     }
+  }
+
+  void _showImageSourceSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: _p.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: _p.border,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'Upload prescription',
+                style: TextStyle(
+                  color: _p.inkPrimary,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.3,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Use a clear, well-lit photo so medicine names scan accurately.',
+                style: TextStyle(
+                  color: _p.inkSecondary,
+                  fontSize: 13,
+                  height: 1.35,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  Expanded(
+                    child: _PressScaleTile(
+                      pressedScale: 0.97,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        Navigator.pop(context);
+                        _pickImage(ImageSource.camera);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.all(18),
+                        decoration: BoxDecoration(
+                          color: _p.inkPrimary,
+                          borderRadius: BorderRadius.circular(20),
+                          boxShadow: [
+                            BoxShadow(
+                              color: _p.inkPrimary.withValues(alpha: 0.16),
+                              blurRadius: 14,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: _p.surface.withValues(alpha: 0.12),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                Icons.camera_alt_outlined,
+                                color: _p.surface,
+                                size: 22,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              'Take photo',
+                              style: TextStyle(
+                                color: _p.surface,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Use camera',
+                              style: TextStyle(
+                                color: _p.border,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _PressScaleTile(
+                      pressedScale: 0.97,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        Navigator.pop(context);
+                        _pickImage(ImageSource.gallery);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.all(18),
+                        decoration: BoxDecoration(
+                          color: _p.accentSoft,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: _p.border),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: _p.surface,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: _p.border),
+                              ),
+                              child: Icon(
+                                Icons.photo_library_outlined,
+                                color: _p.accentDeep,
+                                size: 22,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              'Gallery',
+                              style: TextStyle(
+                                color: _p.inkPrimary,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Pick from photos',
+                              style: TextStyle(
+                                color: _p.inkSecondary,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   String _extractErrorDetail(String responseBody, int statusCode) {
@@ -284,18 +569,14 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
         final detail = _extractErrorDetail(respStr, response.statusCode);
         setState(() => _errorMessage = detail);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(detail)),
-          );
+          showCareSenseToast(context, detail, isError: true);
         }
       }
     } catch (e) {
       final msg = 'Network error: $e';
       setState(() => _errorMessage = msg);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(msg)),
-        );
+        showCareSenseToast(context, msg, isError: true);
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -318,11 +599,11 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
             for (final s in NotificationService.validSlots)
               s: TextEditingController(text: '1'),
           },
-          slotTimes: Map<String, String>.from(NotificationService.defaultSlotTimes),
+          slotTimes: Map<String, String>.from(_savedDefaultSlotTimes),
           scheduleType: 'needs_review',
           mealTiming: 'any',
-          unclearFields: {'dosage', 'schedule', 'duration_days'},
-          warningNote: 'Select schedule slots or turn on As Needed (SOS) before saving.',
+          unclearFields: {},
+          warningNote: null,
         ),
       );
     });
@@ -338,6 +619,7 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
 
   Future<void> _confirmAndSave() async {
     if (_draftMeds.isEmpty) return;
+    setState(() => _didAttemptSave = true);
 
     for (int i = 0; i < _draftMeds.length; i++) {
       final med = _draftMeds[i];
@@ -345,17 +627,40 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
       if (medName.isEmpty) {
         setState(() {
           _validationError =
-              'Medication ${i + 1} is missing a name. Please enter a name before saving.';
+              'Medication ${i + 1} is missing a name. Enter a name before saving.';
         });
         return;
       }
       if (!med.isAsNeeded && !med.hasAnySelectedSlot) {
         setState(() {
           _validationError =
-              '"$medName" needs review: select at least one daily slot or turn on As Needed (SOS) before saving.';
+              '"$medName" needs a schedule: pick at least one slot or turn on As needed (SOS).';
         });
         return;
       }
+    }
+
+    // Save-time gate: require explicit doctor-approval confirmation for any
+    // unacknowledged allergy or condition conflict before saving.
+    final unacked = <({_EditableMedication med, List<MedicationSafetyAlert> alerts})>[];
+    for (final med in _draftMeds) {
+      final alerts = _alertsForMed(med);
+      if (alerts.isNotEmpty && !med.isConflictAcknowledged(alerts)) {
+        unacked.add((med: med, alerts: alerts));
+      }
+    }
+    if (unacked.isNotEmpty) {
+      final approved = await _showDoctorApprovalDialog(unacked);
+      if (approved != true || !mounted) return;
+      setState(() {
+        for (final entry in unacked) {
+          entry.med.acknowledgedConflictKey =
+              MedicationSafetyChecker.buildAckKey(
+            entry.med.nameController.text,
+            entry.alerts,
+          );
+        }
+      });
     }
 
     setState(() {
@@ -403,299 +708,615 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
       SyncService.syncAll();
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Medications confirmed, saved, and reminders updated.'),
-          ),
+        showCareSenseToast(
+          context,
+          'Medications saved and reminders updated',
+          aboveBottomNav: true,
         );
         Navigator.pop(context);
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to save medications: $e')),
-        );
+        showCareSenseToast(context, 'Failed to save medications: $e', isError: true);
       }
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
   }
 
-  InputDecoration _fieldDecoration({
-    required String label,
-    String? hint,
-    required bool isUnclear,
-  }) {
-    final amber = Colors.amber[700]!;
-    return InputDecoration(
-      labelText: isUnclear ? '$label (Needs review)' : label,
-      hintText: hint,
-      isDense: true,
-      border: OutlineInputBorder(
-        borderSide: BorderSide(color: isUnclear ? amber : Colors.grey),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderSide: BorderSide(
-          color: isUnclear ? amber : Colors.grey.withValues(alpha: 0.5),
-          width: isUnclear ? 1.8 : 1.0,
+  Future<bool?> _showDoctorApprovalDialog(
+    List<({_EditableMedication med, List<MedicationSafetyAlert> alerts})> flagged,
+  ) {
+    return showDialog<bool>(
+      context: context,
+      builder: (context) => Dialog(
+        backgroundColor: _p.surface,
+        elevation: 8,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFF9EAEA),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.warning_amber_rounded,
+                      color: Color(0xFFB84A4A),
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Text(
+                      'Doctor approval needed',
+                      style: TextStyle(
+                        color: Color(0xFF1F2B21),
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                        height: 1.2,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFFFFF),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFD4DAC2)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (int i = 0; i < flagged.length; i++) ...[
+                      Builder(
+                        builder: (_) {
+                          final entry = flagged[i];
+                          final medName = entry.med.nameController.text.trim();
+                          final hasAllergy = entry.alerts.any(
+                            (a) => a.severity == SafetyAlertSeverity.allergy,
+                          );
+                          final conflictNames = entry.alerts
+                              .map((a) => a.matchedProfileItem)
+                              .toSet()
+                              .join(', ');
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 5),
+                                child: Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    color: hasAllergy
+                                        ? const Color(0xFFB84A4A)
+                                        : const Color(0xFFC5831F),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      medName,
+                                      style: const TextStyle(
+                                        color: Color(0xFF1F2B21),
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      'Conflicts with $conflictNames',
+                                      style: const TextStyle(
+                                        color: Color(0xFF58695A),
+                                        fontSize: 12.5,
+                                        height: 1.3,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                      if (i < flagged.length - 1)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 8),
+                          child: Divider(
+                            height: 1,
+                            thickness: 1,
+                            color: Color(0xFFECEFD9),
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                "Has your doctor confirmed that it's safe for you to take this?",
+                style: TextStyle(
+                  color: Color(0xFF58695A),
+                  fontSize: 13.5,
+                  height: 1.45,
+                ),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton.icon(
+                  onPressed: () => Navigator.pop(context, true),
+                  icon: const Icon(Icons.check_rounded, size: 17),
+                  label: const Text(
+                    'Yes, doctor approved',
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF1F2B21),
+                    foregroundColor: const Color(0xFFFAFBF7),
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                height: 44,
+                child: TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  style: TextButton.styleFrom(
+                    backgroundColor: const Color(0xFFECEFD9),
+                    foregroundColor: const Color(0xFF1F2B21),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  child: const Text(
+                    'Review cards',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
-      focusedBorder: OutlineInputBorder(
-        borderSide: BorderSide(
-          color: isUnclear ? amber : Theme.of(context).primaryColor,
-          width: 2.0,
-        ),
-      ),
-      suffixIcon: isUnclear
-          ? Icon(Icons.warning_amber_rounded, color: amber, size: 18)
-          : null,
     );
   }
 
-  Widget _buildMedicationCard(int index, _EditableMedication med, ThemeData theme) {
-    final isDark = theme.brightness == Brightness.dark;
-    final bool dosageUnclear =
-        med.unclearFields.contains('dosage') && med.dosageController.text.trim().isEmpty;
-    final bool scheduleUnclear = !med.isAsNeeded && !med.hasAnySelectedSlot;
-    final bool durationUnclear = !med.isAsNeeded &&
-        med.unclearFields.contains('duration_days') &&
-        med.durationController.text.trim().isEmpty;
-    final bool hasAmberWarning =
-        dosageUnclear || scheduleUnclear || durationUnclear || (med.warningNote != null && med.warningNote!.isNotEmpty && !med.isAsNeeded);
+  Widget _buildSafetyAlertBanner(
+    _EditableMedication med,
+    List<MedicationSafetyAlert> alerts,
+  ) {
+    if (alerts.isEmpty) return const SizedBox.shrink();
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 16),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: hasAmberWarning
-              ? Colors.amber[700]!.withValues(alpha: 0.85)
-              : Colors.transparent,
-          width: hasAmberWarning ? 1.5 : 0,
+    final primary = alerts.first;
+    final bool isAllergy = primary.severity == SafetyAlertSeverity.allergy;
+    final bool isAcked = med.isConflictAcknowledged(alerts);
+
+    final Color bg = isAllergy
+        ? const Color(0xFFFDF3F3)
+        : const Color(0xFFFEF8EC);
+    final Color borderColor = isAllergy
+        ? const Color(0xFFECC8C8)
+        : const Color(0xFFEEDBB6);
+    final Color stripeColor = isAllergy
+        ? const Color(0xFFB84A4A)
+        : const Color(0xFFC5831F);
+    final Color badgeBg = isAllergy
+        ? const Color(0xFFF8DFDF)
+        : const Color(0xFFFBEBC8);
+    final Color accentColor = isAllergy
+        ? const Color(0xFFB84A4A)
+        : const Color(0xFF9A6316);
+    final Color bodyColor = isAllergy
+        ? const Color(0xFF4E2626)
+        : const Color(0xFF5E4114);
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          color: isAcked ? const Color(0xFFEFF5EC) : bg,
+          borderRadius: BorderRadius.circular(isAcked ? 14 : 16),
+          border: Border.all(
+            color: isAcked ? const Color(0xFFC8D9C3) : borderColor,
+          ),
         ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.medication_rounded, color: theme.primaryColor),
-                const SizedBox(width: 8),
-                Text(
-                  'Medication ${index + 1}',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                ),
-                if (hasAmberWarning) ...[
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Colors.amber.withValues(alpha: 0.2),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      'Needs review',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        color: isDark ? Colors.amber[200] : Colors.amber[900],
-                      ),
-                    ),
-                  ),
-                ],
-                const Spacer(),
-                IconButton(
-                  icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-                  tooltip: 'Remove medication',
-                  onPressed: () => _removeMedication(index),
-                ),
-              ],
-            ),
-            if (med.warningNote != null && med.warningNote!.isNotEmpty && !med.isAsNeeded && !med.hasAnySelectedSlot) ...[
-              const SizedBox(height: 6),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF2A1C16) : Colors.amber[50],
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.amber[700]!.withValues(alpha: 0.5)),
+        clipBehavior: Clip.antiAlias,
+        child: isAcked
+            ? Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
                 ),
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.warning_amber_rounded, size: 16, color: Colors.amber[700]),
-                    const SizedBox(width: 6),
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF4D6B4B),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.check_rounded,
+                        size: 16,
+                        color: Color(0xFFFAFBF7),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
                     Expanded(
-                      child: Text(
-                        med.warningNote!,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: isDark ? Colors.amber[200] : Colors.amber[900],
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Doctor approved',
+                            style: TextStyle(
+                              color: Color(0xFF1F2B21),
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            'Okay to save · Flagged for ${primary.matchedProfileItem}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xFF58695A),
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    _PressScaleTile(
+                      pressedScale: 0.95,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() => med.acknowledgedConflictKey = null);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFFFFF),
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(color: const Color(0xFFD4DAC2)),
+                        ),
+                        child: const Text(
+                          'Undo',
+                          style: TextStyle(
+                            color: Color(0xFF1F2B21),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(width: 3.5, color: stripeColor),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Structured header row
+                            Row(
+                              children: [
+                                Container(
+                                  width: 26,
+                                  height: 26,
+                                  decoration: BoxDecoration(
+                                    color: badgeBg,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    isAllergy
+                                        ? Icons.warning_amber_rounded
+                                        : Icons.info_outline_rounded,
+                                    size: 15,
+                                    color: accentColor,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    isAllergy
+                                        ? 'Allergy alert'
+                                        : 'Health caution',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: accentColor,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 9,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFFFFFFF),
+                                      borderRadius: BorderRadius.circular(99),
+                                      border: Border.all(color: borderColor),
+                                    ),
+                                    child: Text(
+                                      primary.matchedProfileItem,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: accentColor,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            // Clean body copy
+                            Text(
+                              primary.reason,
+                              style: TextStyle(
+                                color: bodyColor,
+                                fontSize: 12.5,
+                                height: 1.4,
+                              ),
+                            ),
+                            if (alerts.length > 1)
+                              for (final extra in alerts.skip(1))
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Text(
+                                    '• ${extra.matchedProfileItem}: ${extra.reason}',
+                                    style: TextStyle(
+                                      color: bodyColor,
+                                      fontSize: 12,
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                ),
+                            const SizedBox(height: 12),
+                            // Full-width tactile override button
+                            _PressScaleTile(
+                              pressedScale: 0.97,
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setState(() {
+                                  med.acknowledgedConflictKey =
+                                      MedicationSafetyChecker.buildAckKey(
+                                    med.nameController.text,
+                                    alerts,
+                                  );
+                                });
+                              },
+                              child: Container(
+                                width: double.infinity,
+                                height: 40,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFFFFFF),
+                                  borderRadius: BorderRadius.circular(11),
+                                  border: Border.all(color: borderColor),
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Color(0x0D000000),
+                                      blurRadius: 6,
+                                      offset: Offset(0, 2),
+                                    ),
+                                  ],
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      Icons.verified_user_outlined,
+                                      size: 15,
+                                      color: accentColor,
+                                    ),
+                                    const SizedBox(width: 7),
+                                    Text(
+                                      'My doctor approved this',
+                                      style: TextStyle(
+                                        color: accentColor,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
                   ],
                 ),
               ),
-            ],
-            const SizedBox(height: 12),
-            TextField(
-              controller: med.nameController,
-              onChanged: (_) => setState(() => _validationError = null),
-              decoration: _fieldDecoration(
-                label: 'Medicine name',
-                isUnclear: med.nameController.text.trim().isEmpty,
+      ),
+    );
+  }
+
+  InputDecoration _cleanInputDecoration({
+    required String hint,
+    bool isFlagged = false,
+    bool isError = false,
+  }) {
+    final borderColor = isError
+        ? _p.danger
+        : (isFlagged ? _flagBorderAmber : _p.border);
+    return InputDecoration(
+      hintText: hint,
+      hintStyle: TextStyle(color: _p.inkMuted, fontSize: 13.5),
+      filled: true,
+      fillColor: Colors.white,
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide(color: borderColor),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide(
+          color: borderColor,
+          width: (isFlagged || isError) ? 1.4 : 1.0,
+        ),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide(
+          color: isError ? _p.danger : _p.accentDeep,
+          width: 1.5,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFieldLabel(String label) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: _p.inkSecondary,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+
+  IconData _slotIcon(String slot) {
+    switch (slot) {
+      case 'morning':
+        return Icons.wb_sunny_outlined;
+      case 'afternoon':
+        return Icons.light_mode_outlined;
+      case 'evening':
+        return Icons.wb_twilight_rounded;
+      case 'night':
+        return Icons.bedtime_outlined;
+      default:
+        return Icons.schedule_rounded;
+    }
+  }
+
+  Widget _buildRoutineTile(_EditableMedication med, String slot) {
+    final selected = med.selectedSlots[slot] == true;
+    final label = NotificationService.formatSlotLabel(slot);
+    final timeStr = _formatTime12Short(
+      med.slotTimes[slot] ??
+          _savedDefaultSlotTimes[slot] ??
+          NotificationService.defaultSlotTimes[slot]!,
+    );
+
+    return _PressScaleTile(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        setState(() {
+          _validationError = null;
+          med.selectedSlots[slot] = !selected;
+          med.scheduleType = med.hasAnySelectedSlot ? 'daily' : 'needs_review';
+        });
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+        decoration: BoxDecoration(
+          color: selected ? _p.inkPrimary : Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: selected ? _p.inkPrimary : _p.border,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              _slotIcon(slot),
+              size: 19,
+              color: selected ? _p.surface : _p.accentDeep,
+            ),
+            const SizedBox(height: 5),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                maxLines: 1,
+                style: TextStyle(
+                  color: selected ? _p.surface : _p.inkPrimary,
+                  fontSize: 11.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                ),
               ),
             ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: med.dosageController,
-                    onChanged: (_) => setState(() {}),
-                    decoration: _fieldDecoration(
-                      label: 'Dosage',
-                      hint: 'e.g., 500 mg',
-                      isUnclear: dosageUnclear,
-                    ),
-                  ),
+            const SizedBox(height: 2),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                timeStr,
+                maxLines: 1,
+                style: TextStyle(
+                  color: selected ? _p.canvas : _p.inkSecondary,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w500,
                 ),
-                if (!med.isAsNeeded) ...[
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextField(
-                      controller: med.durationController,
-                      keyboardType: TextInputType.number,
-                      onChanged: (_) => setState(() {}),
-                      decoration: _fieldDecoration(
-                        label: 'Duration (days)',
-                        hint: 'Optional',
-                        isUnclear: durationUnclear,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-            const SizedBox(height: 8),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: const Text(
-                'As Needed (SOS — No auto reminders)',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
               ),
-              value: med.isAsNeeded,
-              onChanged: (val) {
-                setState(() {
-                  _validationError = null;
-                  if (val) {
-                    med.scheduleType = 'as_needed';
-                    for (final s in NotificationService.validSlots) {
-                      med.selectedSlots[s] = false;
-                    }
-                  } else {
-                    med.scheduleType =
-                        med.hasAnySelectedSlot ? 'daily' : 'needs_review';
-                  }
-                });
-              },
-            ),
-            if (!med.isAsNeeded) ...[
-              Row(
-                children: [
-                  Text(
-                    'Schedule slots',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: scheduleUnclear ? Colors.amber[800] : null,
-                    ),
-                  ),
-                  if (scheduleUnclear) ...[
-                    const SizedBox(width: 6),
-                    Text(
-                      '— select at least 1',
-                      style: TextStyle(fontSize: 12, color: Colors.amber[800]),
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: NotificationService.validSlots.map((slot) {
-                  final selected = med.selectedSlots[slot] == true;
-                  return FilterChip(
-                    label: Text(
-                      '${NotificationService.formatSlotLabel(slot)} (${med.slotTimes[slot]})',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                    selected: selected,
-                    selectedColor: theme.primaryColor.withValues(alpha: 0.25),
-                    onSelected: (v) {
-                      setState(() {
-                        _validationError = null;
-                        med.selectedSlots[slot] = v;
-                        med.scheduleType =
-                            med.hasAnySelectedSlot ? 'daily' : 'needs_review';
-                      });
-                    },
-                  );
-                }).toList(),
-              ),
-              if (med.hasAnySelectedSlot) ...[
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: NotificationService.validSlots
-                      .where((slot) => med.selectedSlots[slot] == true)
-                      .map((slot) {
-                    return SizedBox(
-                      width: 140,
-                      child: TextField(
-                        controller: med.slotDoseControllers[slot],
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: InputDecoration(
-                          labelText: '${NotificationService.formatSlotLabel(slot)} dose',
-                          hintText: 'e.g., 0.5, 1',
-                          isDense: true,
-                          border: const OutlineInputBorder(),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ],
-            ],
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              initialValue: med.mealTiming,
-              decoration: InputDecoration(
-                labelText: 'Meal timing',
-                filled: true,
-                fillColor: isDark ? const Color(0xFF1E2B3D) : Colors.grey[100],
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
-                ),
-                isDense: true,
-              ),
-              items: const [
-                DropdownMenuItem(value: 'any', child: Text('Any time')),
-                DropdownMenuItem(value: 'after_meal', child: Text('After meal')),
-                DropdownMenuItem(value: 'before_meal', child: Text('Before meal')),
-                DropdownMenuItem(value: 'with_meal', child: Text('With meal')),
-              ],
-              onChanged: (v) {
-                if (v != null) setState(() => med.mealTiming = v);
-              },
             ),
           ],
         ),
@@ -703,312 +1324,1109 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-
-    return Scaffold(
-      backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: AppBar(
-        title: const Text('Scan Prescription'),
-      ),
-      body: SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-            24.0,
-            24.0,
-            24.0,
-            24.0 + MediaQuery.of(context).padding.bottom,
+  Widget _buildSegmentedMode({
+    required bool isAsNeeded,
+    required ValueChanged<bool> onChanged,
+  }) {
+    Widget segment(String label, bool active, VoidCallback onTap) {
+      return GestureDetector(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          decoration: BoxDecoration(
+            color: active ? _p.inkPrimary : Colors.transparent,
+            borderRadius: BorderRadius.circular(99),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          child: Text(
+            label,
+            style: TextStyle(
+              color: active ? _p.surface : _p.inkSecondary,
+              fontSize: 11.5,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: _p.accentSoft,
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          segment('Scheduled', !isAsNeeded, () => onChanged(false)),
+          segment('As needed', isAsNeeded, () => onChanged(true)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMedicationCard(int index, _EditableMedication med) {
+    final bool nameEmpty = med.nameController.text.trim().isEmpty;
+    final bool nameError = _didAttemptSave && nameEmpty;
+    final bool scheduleUnclear = !med.isAsNeeded && !med.hasAnySelectedSlot;
+
+    final int? parsedDuration = NotificationService.parseNullableDurationDays(
+      med.durationController.text.trim(),
+    );
+    final bool isCustomSelected = med.isCustomDuration ||
+        (parsedDuration != null &&
+            !_EditableMedication.presetDurations.contains(parsedDuration));
+    final bool customDaysError = _didAttemptSave &&
+        !med.isAsNeeded &&
+        isCustomSelected &&
+        parsedDuration == null;
+    final bool hasOcrReviewFlag =
+        med.unclearFields.isNotEmpty && (nameEmpty || scheduleUnclear);
+    final String selectedDurationValue = isCustomSelected
+        ? 'custom'
+        : (parsedDuration != null ? parsedDuration.toString() : 'daily');
+
+    const mealOptions = [
+      ('any', 'Any time'),
+      ('before_meal', 'Before meal'),
+      ('with_meal', 'With meal'),
+      ('after_meal', 'After meal'),
+    ];
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: _p.surface,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: _p.border),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Top bar: icon badge + Medication N + optional Needs review pill + delete icon
+          Row(
             children: [
-              GestureDetector(
-                onTap: () {
-                  showModalBottomSheet(
-                    context: context,
-                    builder: (context) => SafeArea(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ListTile(
-                            leading: const Icon(Icons.camera_alt),
-                            title: const Text('Take Photo'),
-                            onTap: () {
-                              Navigator.pop(context);
-                              _pickImage(ImageSource.camera);
-                            },
-                          ),
-                          ListTile(
-                            leading: const Icon(Icons.photo_library),
-                            title: const Text('Choose from Gallery'),
-                            onTap: () {
-                              Navigator.pop(context);
-                              _pickImage(ImageSource.gallery);
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-                child: Container(
-                  height: 220,
-                  decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF1E2B3D) : Colors.grey[200],
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: theme.primaryColor.withValues(alpha: 0.5),
-                      width: 2,
-                    ),
-                  ),
-                  child: _image == null
-                      ? Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.receipt_long,
-                              size: 50,
-                              color: theme.primaryColor,
-                            ),
-                            const SizedBox(height: 16),
-                            const Text(
-                              'Tap to upload prescription',
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                          ],
-                        )
-                      : ClipRRect(
-                          borderRadius: BorderRadius.circular(18),
-                          child: Image.file(_image!, fit: BoxFit.cover),
-                        ),
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: _p.border),
+                ),
+                child: Icon(
+                  Icons.medication_outlined,
+                  color: _p.accentDeep,
+                  size: 17,
                 ),
               ),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF1E2633) : Colors.blueGrey[50],
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              const SizedBox(width: 10),
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Icon(
-                      Icons.privacy_tip_outlined,
-                      size: 16,
-                      color: isDark ? Colors.tealAccent[200] : theme.primaryColor,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Prescription images are sent to Google Gemini (Free Tier) for extraction, where Google may use or review uploaded data. Use synthetic prescriptions or crop out personal details before uploading.',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: isDark ? Colors.grey[300] : Colors.grey[800],
-                        ),
+                    Text(
+                      'Medication ${index + 1}',
+                      style: TextStyle(
+                        color: _p.inkPrimary,
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
+                    if (hasOcrReviewFlag)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _reviewPillBg,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: const Text(
+                          'Needs review',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: _reviewAmber,
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
-              ElevatedButton(
-                onPressed: _isLoading || _image == null ? null : _analyzePrescription,
-                style: ElevatedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
+              IconButton(
+                icon: Icon(
+                  Icons.delete_outline_rounded,
+                  color: _p.danger,
+                  size: 20,
                 ),
-                child: _isLoading
-                    ? const SizedBox(
-                        height: 20,
-                        width: 20,
-                        child: CircularProgressIndicator(
-                          color: Colors.white,
-                          strokeWidth: 2,
-                        ),
-                      )
-                    : const Text(
-                        'Extract Medications',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                      ),
+                tooltip: 'Remove medication',
+                onPressed: () => _removeMedication(index),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
               ),
-              if (_errorMessage != null) ...[
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF331111) : Colors.red[50],
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.redAccent.withValues(alpha: 0.5)),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Icon(Icons.error_outline, color: Colors.redAccent, size: 20),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _errorMessage!,
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: isDark ? Colors.red[200] : Colors.red[900],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              const SizedBox(height: 24),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Review Medications',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                  TextButton.icon(
-                    onPressed: _addManualMedication,
-                    icon: const Icon(Icons.add),
-                    label: const Text('Add'),
-                  ),
-                ],
+            ],
+          ),
+          const SizedBox(height: 10),
+
+          // Editorial Medicine Name Title Field
+          TextField(
+            controller: med.nameController,
+            onChanged: (value) {
+              setState(() {
+                _validationError = null;
+                final updatedAlerts = MedicationSafetyChecker.check(
+                  medicineName: value,
+                  drugAllergies: _userAllergies,
+                  healthConditions: _userConditions,
+                );
+                if (!med.isConflictAcknowledged(updatedAlerts)) {
+                  med.acknowledgedConflictKey = null;
+                }
+              });
+            },
+            style: TextStyle(
+              color: _p.inkPrimary,
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.2,
+            ),
+            decoration: _cleanInputDecoration(
+              hint: 'Medicine name (e.g., Paracetamol 500mg)',
+              isError: nameError,
+            ).copyWith(
+              hintStyle: TextStyle(
+                color: _p.inkMuted,
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
               ),
-              if (_draftMeds.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Text(
-                    'Extract from a prescription photo or tap Add to enter a medication manually. Nothing is saved until you confirm.',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: isDark ? Colors.grey[400] : Colors.grey[700],
-                    ),
-                  ),
-                )
-              else ...[
-                Container(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF2A1C16) : Colors.amber[50],
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.info_outline_rounded, size: 18, color: Colors.orange[400]),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Please verify every medication name, dosage, timing, and duration against your physical prescription before saving.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: isDark ? Colors.orange[200] : Colors.orange[900],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+            ),
+          ),
+          if (nameError)
+            Padding(
+              padding: const EdgeInsets.only(top: 5, left: 2),
+              child: Text(
+                'Enter a medicine name',
+                style: TextStyle(color: _p.danger, fontSize: 11.5),
+              ),
+            ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: _buildSafetyAlertBanner(med, _alertsForMed(med)),
+          ),
+          const SizedBox(height: 10),
+
+          // Strength / form (optional)
+          _buildFieldLabel('Strength / form (optional)'),
+          TextField(
+            controller: med.dosageController,
+            onChanged: (_) => setState(() {}),
+            style: TextStyle(color: _p.inkPrimary, fontSize: 14),
+            decoration: _cleanInputDecoration(
+              hint: 'e.g., 500 mg, 50 mcg, syrup',
+            ),
+          ),
+
+          // Compact Sage Duration Dropdown
+          if (!med.isAsNeeded) ...[
+            const SizedBox(height: 14),
+            _buildFieldLabel('Duration'),
+            DropdownButtonFormField<String>(
+              key: ValueKey('duration-${med.id}-$selectedDurationValue'),
+              initialValue: selectedDurationValue,
+              isExpanded: true,
+              dropdownColor: _p.surface,
+              icon: Icon(Icons.keyboard_arrow_down_rounded, color: _p.inkMuted),
+              style: TextStyle(color: _p.inkPrimary, fontSize: 14),
+              decoration: _cleanInputDecoration(
+                hint: 'Select duration',
+              ),
+              items: const [
+                DropdownMenuItem(value: '3', child: Text('3 days')),
+                DropdownMenuItem(value: '5', child: Text('5 days')),
+                DropdownMenuItem(value: '7', child: Text('7 days')),
+                DropdownMenuItem(value: '14', child: Text('14 days')),
+                DropdownMenuItem(
+                  value: 'daily',
+                  child: Text('Daily (no end date)'),
                 ),
-                ...List.generate(
-                  _draftMeds.length,
-                  (index) => _buildMedicationCard(index, _draftMeds[index], theme),
-                ),
-                if (_validationError != null) ...[
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF331111) : Colors.red[50],
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: Colors.redAccent),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Icon(Icons.block, color: Colors.redAccent, size: 18),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _validationError!,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: isDark ? Colors.red[200] : Colors.red[900],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-                ElevatedButton.icon(
-                  onPressed: _isSaving ? null : _confirmAndSave,
-                  icon: _isSaving
-                      ? const SizedBox(
-                          height: 18,
-                          width: 18,
-                          child: CircularProgressIndicator(
-                            color: Colors.white,
-                            strokeWidth: 2,
-                          ),
-                        )
-                      : const Icon(Icons.check_circle_outline),
-                  label: const Text(
-                    'Confirm & Save',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                  ),
-                ),
+                DropdownMenuItem(value: 'custom', child: Text('Custom')),
               ],
-              const SizedBox(height: 16),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  try {
-                    final scheduled =
-                        await NotificationService().scheduleTestNotification(seconds: 10);
-                    final hh = scheduled.hour.toString().padLeft(2, '0');
-                    final mm = scheduled.minute.toString().padLeft(2, '0');
-                    final ss = scheduled.second.toString().padLeft(2, '0');
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            'Test notification scheduled for $hh:$mm:$ss (${scheduled.location.name}).',
-                          ),
-                        ),
-                      );
-                    }
-                  } catch (e) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Test notification failed: $e')),
-                      );
-                    }
+              onChanged: (value) {
+                if (value == null) return;
+                HapticFeedback.selectionClick();
+                setState(() {
+                  if (value == 'custom') {
+                    med.isCustomDuration = true;
+                  } else if (value == 'daily') {
+                    med.isCustomDuration = false;
+                    med.durationController.clear();
+                  } else {
+                    med.isCustomDuration = false;
+                    med.durationController.text = value;
                   }
-                },
-                icon: const Icon(Icons.notifications_active_outlined),
-                label: const Text('Test Notification (10s)'),
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
+                });
+              },
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topLeft,
+              child: isCustomSelected
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: SizedBox(
+                        width: 140,
+                        child: TextField(
+                          controller: med.durationController,
+                          keyboardType: TextInputType.number,
+                          onChanged: (_) => setState(() {}),
+                          style: TextStyle(color: _p.inkPrimary, fontSize: 14),
+                          decoration: _cleanInputDecoration(
+                            hint: 'Days',
+                            isError: customDaysError,
+                          ),
+                        ),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ],
+          const SizedBox(height: 16),
+
+          // Segmented Scheduled | As needed header
+          Row(
+            children: [
+              Text(
+                'Schedule',
+                style: TextStyle(
+                  color: _p.inkSecondary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: _buildSegmentedMode(
+                      isAsNeeded: med.isAsNeeded,
+                      onChanged: (asNeeded) {
+                        setState(() {
+                          _validationError = null;
+                          if (asNeeded) {
+                            med.scheduleType = 'as_needed';
+                            for (final s in NotificationService.validSlots) {
+                              med.selectedSlots[s] = false;
+                            }
+                          } else {
+                            med.scheduleType = med.hasAnySelectedSlot
+                                ? 'daily'
+                                : 'needs_review';
+                          }
+                        });
+                      },
+                    ),
                   ),
                 ),
               ),
             ],
           ),
+          const SizedBox(height: 10),
+
+          // 4-Icon Routine Grid or As needed slim note
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: med.isAsNeeded
+                ? Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 11,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _privacyBg,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: _p.border),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.notifications_off_outlined,
+                          size: 15,
+                          color: _p.inkSecondary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'No scheduled reminders — log whenever needed',
+                            style: TextStyle(
+                              color: _p.inkSecondary,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(child: _buildRoutineTile(med, 'morning')),
+                          const SizedBox(width: 8),
+                          Expanded(child: _buildRoutineTile(med, 'afternoon')),
+                          const SizedBox(width: 8),
+                          Expanded(child: _buildRoutineTile(med, 'evening')),
+                          const SizedBox(width: 8),
+                          Expanded(child: _buildRoutineTile(med, 'night')),
+                        ],
+                      ),
+                      if (scheduleUnclear)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 7, left: 2),
+                          child: Text(
+                            'Pick at least 1',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: _reviewAmber,
+                            ),
+                          ),
+                        ),
+                      if (med.hasAnySelectedSlot) ...[
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: NotificationService.validSlots
+                              .where((slot) => med.selectedSlots[slot] == true)
+                              .map((slot) {
+                            return SizedBox(
+                              width: 140,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  _buildFieldLabel(
+                                    '${NotificationService.formatSlotLabel(slot)} dose',
+                                  ),
+                                  TextField(
+                                    controller: med.slotDoseControllers[slot],
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                    style: TextStyle(
+                                      color: _p.inkPrimary,
+                                      fontSize: 13.5,
+                                    ),
+                                    decoration:
+                                        _cleanInputDecoration(hint: 'e.g., 1')
+                                            .copyWith(
+                                      suffixText: 'tab',
+                                      suffixStyle: TextStyle(
+                                        color: _p.inkMuted,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                    ],
+                  ),
+          ),
+          const SizedBox(height: 16),
+
+          // One-Tap Meal Timing Pill Bar
+          _buildFieldLabel('Meal timing'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: mealOptions.map((opt) {
+              final (value, label) = opt;
+              final selected = med.mealTiming == value;
+              return GestureDetector(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => med.mealTiming = value);
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  curve: Curves.easeOutCubic,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 9,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selected ? _p.accentDeep : Colors.white,
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(
+                      color: selected ? _p.accentDeep : _p.border,
+                    ),
+                  ),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      color: selected ? _p.surface : _p.inkPrimary,
+                      fontSize: 12.5,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeader(BuildContext context) {
+    final topInset = MediaQuery.paddingOf(context).top;
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.fromLTRB(8, topInset + 10, 16, 14),
+      decoration: BoxDecoration(
+        color: _p.surface,
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(28)),
+        border: Border(bottom: BorderSide(color: _p.border, width: 1)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            onPressed: () => Navigator.of(context).pop(),
+            icon: Icon(Icons.arrow_back_rounded, color: _p.inkPrimary),
+            tooltip: 'Back',
+          ),
+          const SizedBox(width: 2),
+          Expanded(
+            child: Text(
+              'Scan Prescription',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: _p.inkPrimary,
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final canExtract = !_isLoading && _image != null;
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+      ),
+      child: Scaffold(
+        backgroundColor: _p.canvas,
+        body: Column(
+          children: [
+            _buildHeader(context),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  16,
+                  16,
+                  _draftMeds.isEmpty ? 28 + bottomInset : 20,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Interactive dashed Upload Prescription dropzone
+                    _PressScaleTile(
+                      pressedScale: 0.98,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        _showImageSourceSheet();
+                      },
+                      child: _image == null
+                          ? CustomPaint(
+                              painter: _DashedRoundedBorderPainter(
+                                color: _p.accent,
+                                borderRadius: 20,
+                                strokeWidth: 1.5,
+                                dashWidth: 7,
+                                dashGap: 5,
+                              ),
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(24),
+                                decoration: BoxDecoration(
+                                  color: _p.surface,
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Image.asset(
+                                      'assets/images/rx_scan.png',
+                                      height: 60,
+                                      fit: BoxFit.contain,
+                                      errorBuilder: (_, _, _) => Container(
+                                        width: 60,
+                                        height: 60,
+                                        decoration: BoxDecoration(
+                                          color: Colors.white,
+                                          shape: BoxShape.circle,
+                                          border: Border.all(color: _p.border),
+                                        ),
+                                        child: Icon(
+                                          Icons.document_scanner_outlined,
+                                          size: 28,
+                                          color: _p.accentDeep,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    Text(
+                                      'Upload prescription',
+                                      style: TextStyle(
+                                        color: _p.inkPrimary,
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Take a photo or choose from gallery',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: _p.inkSecondary,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                        vertical: 9,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: _p.accentSoft,
+                                        borderRadius: BorderRadius.circular(99),
+                                        border: Border.all(
+                                          color: const Color(0xFFC8D0B6),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.add_a_photo_outlined,
+                                            size: 16,
+                                            color: _p.inkPrimary,
+                                          ),
+                                          const SizedBox(width: 7),
+                                          Text(
+                                            'Tap to upload',
+                                            style: TextStyle(
+                                              color: _p.inkPrimary,
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          : Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: _p.surface,
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: _p.accent,
+                                  width: 1.2,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.03),
+                                    blurRadius: 12,
+                                    offset: const Offset(0, 4),
+                                  ),
+                                ],
+                              ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(14),
+                                child: Stack(
+                                  alignment: Alignment.bottomRight,
+                                  children: [
+                                    SizedBox(
+                                      height: 210,
+                                      width: double.infinity,
+                                      child: Image.file(
+                                        _image!,
+                                        fit: BoxFit.cover,
+                                      ),
+                                    ),
+                                    Padding(
+                                      padding: const EdgeInsets.all(10),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 6,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: _p.inkPrimary,
+                                          borderRadius:
+                                              BorderRadius.circular(99),
+                                        ),
+                                        child: Text(
+                                          'Change photo',
+                                          style: TextStyle(
+                                            color: _p.surface,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Subtle privacy note
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: _privacyBg,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: _p.border),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            Icons.info_outline_rounded,
+                            size: 16,
+                            color: _p.accentDeep,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Prescription images are sent to Google Gemini (Free Tier) for extraction, where Google may use or review uploaded data. Use synthetic prescriptions or crop out personal details before uploading.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: _p.inkSecondary,
+                                height: 1.35,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Extract Medications CTA
+                    SizedBox(
+                      height: 52,
+                      child: ElevatedButton(
+                        onPressed: canExtract ? _analyzePrescription : null,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _p.inkPrimary,
+                          foregroundColor: _p.surface,
+                          disabledBackgroundColor: _p.border,
+                          disabledForegroundColor: _p.inkMuted,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                        child: _isLoading
+                            ? SizedBox(
+                                height: 20,
+                                width: 20,
+                                child: CircularProgressIndicator(
+                                  color: _p.surface,
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text(
+                                'Extract Medications',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                      ),
+                    ),
+
+                    if (_errorMessage != null) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF9EAEA),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: _p.danger.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.error_outline_rounded,
+                              color: _p.danger,
+                              size: 18,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _errorMessage!,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: _p.inkPrimary,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 22),
+
+                    // Review Medications section header
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Review Medications',
+                            style: TextStyle(
+                              color: _p.inkPrimary,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        Material(
+                          color: _p.surface,
+                          borderRadius: BorderRadius.circular(99),
+                          child: InkWell(
+                            onTap: _addManualMedication,
+                            borderRadius: BorderRadius.circular(99),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 7,
+                              ),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(99),
+                                border: Border.all(color: _p.border),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.add_rounded,
+                                    size: 16,
+                                    color: _p.inkPrimary,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    'Add',
+                                    style: TextStyle(
+                                      color: _p.inkPrimary,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+
+                    if (_draftMeds.isEmpty)
+                      Text(
+                        'Extract from a prescription photo or tap + Add to enter a medication manually. Nothing is saved until you confirm.',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: _p.inkSecondary,
+                          height: 1.4,
+                        ),
+                      )
+                    else ...[
+                      // Single compact verification note
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _privacyBg,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: _p.border),
+                        ),
+                        child: Text(
+                          'Verify medicine names, dosages, and timings against your prescription before saving.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: _p.inkSecondary,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                      ...List.generate(
+                        _draftMeds.length,
+                        (index) => _buildMedicationCard(
+                          index,
+                          _draftMeds[index],
+                        ),
+                      ),
+                      if (_validationError != null) ...[
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF9EAEA),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: _p.danger.withValues(alpha: 0.5),
+                            ),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                Icons.error_outline_rounded,
+                                color: _p.danger,
+                                size: 17,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _validationError!,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: _p.inkPrimary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            if (_draftMeds.isNotEmpty)
+              Container(
+                decoration: BoxDecoration(
+                  color: _p.surface,
+                  border: Border(
+                    top: BorderSide(color: _p.border, width: 1),
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.05),
+                      blurRadius: 12,
+                      offset: const Offset(0, -4),
+                    ),
+                  ],
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 54,
+                      child: ElevatedButton.icon(
+                        onPressed: _isSaving ? null : _confirmAndSave,
+                        icon: _isSaving
+                            ? SizedBox(
+                                height: 18,
+                                width: 18,
+                                child: CircularProgressIndicator(
+                                  color: _p.inkMuted,
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.check_circle_outline_rounded,
+                                size: 20,
+                              ),
+                        label: const Text(
+                          'Confirm & Save',
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _p.inkPrimary,
+                          foregroundColor: _p.surface,
+                          disabledBackgroundColor: _p.border,
+                          disabledForegroundColor: _p.inkMuted,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
+  }
+}
+
+class _PressScaleTile extends StatefulWidget {
+  final Widget child;
+  final VoidCallback onTap;
+  final double pressedScale;
+
+  const _PressScaleTile({
+    required this.child,
+    required this.onTap,
+    this.pressedScale = 0.96,
+  });
+
+  @override
+  State<_PressScaleTile> createState() => _PressScaleTileState();
+}
+
+class _PressScaleTileState extends State<_PressScaleTile> {
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (_pressed == value || !mounted) return;
+    setState(() => _pressed = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      onPointerDown: (_) => _setPressed(true),
+      onPointerUp: (_) => _setPressed(false),
+      onPointerCancel: (_) => _setPressed(false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedScale(
+          scale: _pressed ? widget.pressedScale : 1.0,
+          duration: const Duration(milliseconds: 110),
+          curve: Curves.easeOutCubic,
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+class _DashedRoundedBorderPainter extends CustomPainter {
+  final Color color;
+  final double borderRadius;
+  final double strokeWidth;
+  final double dashWidth;
+  final double dashGap;
+
+  const _DashedRoundedBorderPainter({
+    required this.color,
+    required this.borderRadius,
+    this.strokeWidth = 1.5,
+    this.dashWidth = 7,
+    this.dashGap = 5,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = strokeWidth
+      ..style = PaintingStyle.stroke;
+
+    final rrect = RRect.fromRectAndRadius(
+      Offset.zero & size,
+      Radius.circular(borderRadius),
+    );
+    final path = Path()..addRRect(rrect);
+
+    for (final PathMetric metric in path.computeMetrics()) {
+      double distance = 0;
+      while (distance < metric.length) {
+        final double next = (distance + dashWidth).clamp(0, metric.length);
+        canvas.drawPath(metric.extractPath(distance, next), paint);
+        distance += dashWidth + dashGap;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedRoundedBorderPainter oldDelegate) {
+    return oldDelegate.color != color ||
+        oldDelegate.borderRadius != borderRadius ||
+        oldDelegate.strokeWidth != strokeWidth ||
+        oldDelegate.dashWidth != dashWidth ||
+        oldDelegate.dashGap != dashGap;
   }
 }

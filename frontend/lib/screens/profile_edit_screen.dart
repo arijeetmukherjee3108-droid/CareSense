@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:frontend/services/sync_service.dart';
+import 'package:frontend/widgets/care_sense_toast.dart';
 
 import 'home_screen.dart';
 
@@ -27,13 +28,13 @@ class ProfileEditScreen extends StatefulWidget {
 }
 
 class _ProfileEditScreenState extends State<ProfileEditScreen> {
-  static const Color _bgWhite = Color(0xFFFFFFFF);
-  static const Color _coral = Color(0xFFE11D48);
-  static const Color _blush = Color(0xFFFFF1F2);
-  static const Color _navy = Color(0xFF0F172A);
-  static const Color _slate = Color(0xFF475569);
-  static const Color _mutedSlate = Color(0xFF64748B);
-  static const Color _border = Color(0xFFE2E8F0);
+  static const Color _bgWhite = Color(0xFFFAFBF7);
+  static const Color _coral = Color(0xFF789575);
+  static const Color _blush = Color(0xFFECEFD9);
+  static const Color _navy = Color(0xFF1F2B21);
+  static const Color _slate = Color(0xFF58695A);
+  static const Color _mutedSlate = Color(0xFF7D8E7E);
+  static const Color _border = Color(0xFFD4DAC2);
 
   static const List<String> _sexOptions = ['Male', 'Female', 'Other'];
   static const List<String> _bloodGroups = [
@@ -62,13 +63,16 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     'Eczema / Skin sensitivity',
   ];
 
-  final PageController _pageController = PageController();
   final TextEditingController _phoneController = TextEditingController();
 
   int _currentStep = 0;
+  bool _stepForward = true;
   bool _isLoading = true;
   bool _isRemoteSyncing = false;
   bool _isSaving = false;
+
+  // Tracks custom items added in this session so they animate in smoothly.
+  final Set<String> _newlyAddedItems = {};
 
   // Step 1 fields
   DateTime? _dateOfBirth;
@@ -89,7 +93,6 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
 
   @override
   void dispose() {
-    _pageController.dispose();
     _phoneController.dispose();
     super.dispose();
   }
@@ -210,12 +213,10 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
 
   void _goToStep(int step) {
     FocusScope.of(context).unfocus();
-    setState(() => _currentStep = step);
-    _pageController.animateToPage(
-      step,
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeOutCubic,
-    );
+    setState(() {
+      _stepForward = step >= _currentStep;
+      _currentStep = step;
+    });
   }
 
   void _handleBack() {
@@ -232,8 +233,10 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     widget.onSaved?.call();
     if (widget.isEditMode) {
       if (savedChanges) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Health profile updated')),
+        showCareSenseToast(
+          context,
+          'Health profile updated',
+          aboveBottomNav: true,
         );
         Navigator.of(context).pop(true);
       } else {
@@ -340,7 +343,6 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
   }
 
   void _toggleMultiSelect(Set<String> targetSet, String value) {
-    HapticFeedback.selectionClick();
     setState(() {
       if (value == 'None') {
         if (targetSet.contains('None')) {
@@ -367,71 +369,23 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     required List<String> options,
     required Set<String> selected,
   }) async {
-    final controller = TextEditingController();
     final added = await showDialog<String>(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        backgroundColor: _bgWhite,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: Text(
-          title,
-          style: const TextStyle(
-            color: _navy,
-            fontSize: 18,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          textCapitalization: TextCapitalization.words,
-          style: const TextStyle(color: _navy, fontSize: 14.5),
-          decoration: InputDecoration(
-            hintText: hint,
-            hintStyle: const TextStyle(color: _mutedSlate, fontSize: 13.5),
-            filled: true,
-            fillColor: _bgWhite,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: _border),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: _border),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: _coral, width: 1.5),
-            ),
-          ),
-          onSubmitted: (val) => Navigator.pop(dialogCtx, val.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogCtx),
-            child: const Text('Cancel', style: TextStyle(color: _mutedSlate)),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(dialogCtx, controller.text.trim()),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _coral,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            child: const Text('Add'),
-          ),
-        ],
+      builder: (_) => _AddCustomItemDialog(
+        title: title,
+        hint: hint,
       ),
     );
-    controller.dispose();
 
-    if (added != null && added.isNotEmpty && mounted) {
+    if (!mounted) return;
+    if (added != null && added.isNotEmpty) {
       HapticFeedback.selectionClick();
       setState(() {
-        if (!options.any((e) => e.toLowerCase() == added.toLowerCase())) {
+        final isNew =
+            !options.any((e) => e.toLowerCase() == added.toLowerCase());
+        if (isNew) {
           options.add(added);
+          _newlyAddedItems.add(added.toLowerCase());
         }
         selected
           ..remove('None')
@@ -457,25 +411,50 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                   child: Align(
                     alignment: Alignment.centerLeft,
                     child: showBack
-                        ? IconButton(
-                            onPressed: _handleBack,
-                            icon: const Icon(
-                              Icons.arrow_back_rounded,
-                              color: _navy,
+                        ? _SpringyTap(
+                            pressedScale: 0.90,
+                            onTap: _handleBack,
+                            child: const Tooltip(
+                              message: 'Back',
+                              child: SizedBox(
+                                width: 48,
+                                height: 48,
+                                child: Center(
+                                  child: Icon(
+                                    Icons.arrow_back_rounded,
+                                    color: _navy,
+                                  ),
+                                ),
+                              ),
                             ),
-                            tooltip: 'Back',
                           )
                         : const SizedBox.shrink(),
                   ),
                 ),
                 Expanded(
-                  child: Text(
-                    'Step ${_currentStep + 1} of 2',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: _mutedSlate,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 200),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, animation) {
+                      final slide = Tween<Offset>(
+                        begin: const Offset(0, 0.25),
+                        end: Offset.zero,
+                      ).animate(animation);
+                      return FadeTransition(
+                        opacity: animation,
+                        child: SlideTransition(position: slide, child: child),
+                      );
+                    },
+                    child: Text(
+                      'Step ${_currentStep + 1} of 2',
+                      key: ValueKey('step-label-$_currentStep'),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: _mutedSlate,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ),
@@ -524,14 +503,25 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
             children: List.generate(2, (index) {
               final active = index <= _currentStep;
               return Expanded(
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 280),
-                  curve: Curves.easeOutCubic,
+                child: Container(
                   height: 4,
                   margin: EdgeInsets.only(right: index == 0 ? 6 : 0),
+                  clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(
-                    color: active ? _coral : _border,
+                    color: _border,
                     borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: AnimatedFractionallySizedBox(
+                    duration: const Duration(milliseconds: 320),
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment.centerLeft,
+                    widthFactor: active ? 1.0 : 0.0,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: _coral,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
                   ),
                 ),
               );
@@ -547,9 +537,13 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     final age = _dateOfBirth != null ? _calculateAge(_dateOfBirth!) : null;
 
     return Column(
+      key: const ValueKey('profile-step-1'),
       children: [
         Expanded(
           child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
             padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -573,10 +567,12 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                 // Date of Birth
                 const _SectionLabel('Date of birth'),
                 const SizedBox(height: 8),
-                InkWell(
+                _SpringyTap(
+                  pressedScale: 0.97,
                   onTap: _pickDateOfBirth,
-                  borderRadius: BorderRadius.circular(14),
-                  child: Container(
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
                       vertical: 14,
@@ -598,36 +594,92 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                         ),
                         const SizedBox(width: 12),
                         Expanded(
-                          child: Text(
-                            dobText ?? 'Select date of birth',
-                            style: TextStyle(
-                              color: dobText != null ? _navy : _mutedSlate,
-                              fontSize: 14.5,
-                              fontWeight: dobText != null
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                            ),
-                          ),
-                        ),
-                        if (age != null)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: _blush,
-                              borderRadius: BorderRadius.circular(20),
-                            ),
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 220),
+                            switchInCurve: Curves.easeOutCubic,
+                            switchOutCurve: Curves.easeInCubic,
+                            layoutBuilder: (currentChild, previousChildren) {
+                              return Stack(
+                                alignment: Alignment.centerLeft,
+                                children: [
+                                  ...previousChildren,
+                                  ?currentChild,
+                                ],
+                              );
+                            },
+                            transitionBuilder: (child, animation) {
+                              final scale = Tween<double>(
+                                begin: 0.92,
+                                end: 1.0,
+                              ).animate(
+                                CurvedAnimation(
+                                  parent: animation,
+                                  curve: Curves.easeOutBack,
+                                ),
+                              );
+                              return FadeTransition(
+                                opacity: animation,
+                                child: ScaleTransition(
+                                  scale: scale,
+                                  alignment: Alignment.centerLeft,
+                                  child: child,
+                                ),
+                              );
+                            },
                             child: Text(
-                              '$age yrs',
-                              style: const TextStyle(
-                                color: _coral,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
+                              dobText ?? 'Select date of birth',
+                              key: ValueKey(dobText ?? 'dob-placeholder'),
+                              style: TextStyle(
+                                color: dobText != null ? _navy : _mutedSlate,
+                                fontSize: 14.5,
+                                fontWeight: dobText != null
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
                               ),
                             ),
                           ),
+                        ),
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 220),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          transitionBuilder: (child, animation) {
+                            final scale = Tween<double>(
+                              begin: 0.92,
+                              end: 1.0,
+                            ).animate(
+                              CurvedAnimation(
+                                parent: animation,
+                                curve: Curves.easeOutBack,
+                              ),
+                            );
+                            return FadeTransition(
+                              opacity: animation,
+                              child: ScaleTransition(scale: scale, child: child),
+                            );
+                          },
+                          child: age != null
+                              ? Container(
+                                  key: ValueKey('age-$age'),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: _blush,
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: Text(
+                                    '$age yrs',
+                                    style: const TextStyle(
+                                      color: _coral,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                )
+                              : const SizedBox.shrink(key: ValueKey('age-none')),
+                        ),
                       ],
                     ),
                   ),
@@ -645,13 +697,12 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                         padding: EdgeInsets.only(
                           right: sex == _sexOptions.last ? 0 : 10,
                         ),
-                        child: GestureDetector(
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            setState(() => _biologicalSex = sex);
-                          },
+                        child: _SpringyTap(
+                          pressedScale: 0.94,
+                          onTap: () => setState(() => _biologicalSex = sex),
                           child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 180),
+                            duration: const Duration(milliseconds: 200),
+                            curve: Curves.easeOutCubic,
                             padding: const EdgeInsets.symmetric(vertical: 14),
                             decoration: BoxDecoration(
                               color: selected ? _blush : _bgWhite,
@@ -691,8 +742,8 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                     return _SelectablePillChip(
                       label: group,
                       selected: selected,
+                      pressedScale: 0.92,
                       onTap: () {
-                        HapticFeedback.selectionClick();
                         setState(() {
                           _bloodGroup = selected ? null : group;
                         });
@@ -775,10 +826,33 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
   }
 
   Widget _buildStep2() {
+    Widget buildAnimatedChip(
+      String item,
+      Set<String> selectedSet,
+    ) {
+      final chip = _SelectablePillChip(
+        label: item,
+        selected: selectedSet.contains(item),
+        pressedScale: 0.93,
+        onTap: () => _toggleMultiSelect(selectedSet, item),
+      );
+      if (_newlyAddedItems.contains(item.toLowerCase())) {
+        return _AnimatedChipEntrance(
+          key: ValueKey('custom-chip-${item.toLowerCase()}'),
+          child: chip,
+        );
+      }
+      return chip;
+    }
+
     return Column(
+      key: const ValueKey('profile-step-2'),
       children: [
         Expanded(
           child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
             padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -802,54 +876,54 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                 // Drug Allergies
                 const _SectionLabel('Drug allergies'),
                 const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    ..._allergyOptions.map((item) {
-                      return _SelectablePillChip(
-                        label: item,
-                        selected: _selectedAllergies.contains(item),
-                        onTap: () =>
-                            _toggleMultiSelect(_selectedAllergies, item),
-                      );
-                    }),
-                    _AddCustomChip(
-                      onTap: () => _showAddCustomDialog(
-                        title: 'Add drug allergy',
-                        hint: 'e.g., Ibuprofen',
-                        options: _allergyOptions,
-                        selected: _selectedAllergies,
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topLeft,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ..._allergyOptions.map(
+                        (item) => buildAnimatedChip(item, _selectedAllergies),
                       ),
-                    ),
-                  ],
+                      _AddCustomChip(
+                        onTap: () => _showAddCustomDialog(
+                          title: 'Add drug allergy',
+                          hint: 'e.g., Ibuprofen',
+                          options: _allergyOptions,
+                          selected: _selectedAllergies,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 26),
 
                 // Health Conditions
                 const _SectionLabel('Health conditions'),
                 const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    ..._conditionOptions.map((item) {
-                      return _SelectablePillChip(
-                        label: item,
-                        selected: _selectedConditions.contains(item),
-                        onTap: () =>
-                            _toggleMultiSelect(_selectedConditions, item),
-                      );
-                    }),
-                    _AddCustomChip(
-                      onTap: () => _showAddCustomDialog(
-                        title: 'Add health condition',
-                        hint: 'e.g., Migraine',
-                        options: _conditionOptions,
-                        selected: _selectedConditions,
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topLeft,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      ..._conditionOptions.map(
+                        (item) => buildAnimatedChip(item, _selectedConditions),
                       ),
-                    ),
-                  ],
+                      _AddCustomChip(
+                        onTap: () => _showAddCustomDialog(
+                          title: 'Add health condition',
+                          hint: 'e.g., Migraine',
+                          options: _conditionOptions,
+                          selected: _selectedConditions,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -890,13 +964,36 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                   children: [
                     _buildHeader(),
                     Expanded(
-                      child: PageView(
-                        controller: _pageController,
-                        physics: const NeverScrollableScrollPhysics(),
-                        children: [
-                          _buildStep1(),
-                          _buildStep2(),
-                        ],
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 280),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        transitionBuilder: (child, animation) {
+                          return AnimatedBuilder(
+                            animation: animation,
+                            builder: (context, innerChild) {
+                              final isEntering =
+                                  innerChild?.key ==
+                                  ValueKey('profile-step-${_currentStep + 1}');
+                              final double beginX = isEntering
+                                  ? (_stepForward ? 0.14 : -0.14)
+                                  : (_stepForward ? -0.14 : 0.14);
+                              final double dx =
+                                  (1.0 - animation.value) * beginX;
+                              return FadeTransition(
+                                opacity: animation,
+                                child: FractionalTranslation(
+                                  translation: Offset(dx, 0),
+                                  child: innerChild,
+                                ),
+                              );
+                            },
+                            child: child,
+                          );
+                        },
+                        child: _currentStep == 0
+                            ? _buildStep1()
+                            : _buildStep2(),
                       ),
                     ),
                   ],
@@ -920,7 +1017,7 @@ class _SectionLabel extends StatelessWidget {
         Text(
           text,
           style: const TextStyle(
-            color: Color(0xFF0F172A),
+            color: Color(0xFF1F2B21),
             fontSize: 14.5,
             fontWeight: FontWeight.w700,
           ),
@@ -930,7 +1027,7 @@ class _SectionLabel extends StatelessWidget {
           const Text(
             '(Optional)',
             style: TextStyle(
-              color: Color(0xFF64748B),
+              color: Color(0xFF58695A),
               fontSize: 12.5,
               fontWeight: FontWeight.w500,
             ),
@@ -941,31 +1038,117 @@ class _SectionLabel extends StatelessWidget {
   }
 }
 
+class _SpringyTap extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final double pressedScale;
+
+  const _SpringyTap({
+    required this.child,
+    required this.onTap,
+    this.pressedScale = 0.94,
+  });
+
+  @override
+  State<_SpringyTap> createState() => _SpringyTapState();
+}
+
+class _SpringyTapState extends State<_SpringyTap> {
+  bool _pressed = false;
+
+  void _handleTapDown(TapDownDetails _) {
+    if (widget.onTap == null) return;
+    setState(() => _pressed = true);
+  }
+
+  void _handleTapUp(TapUpDetails _) {
+    if (_pressed) setState(() => _pressed = false);
+  }
+
+  void _handleTapCancel() {
+    if (_pressed) setState(() => _pressed = false);
+  }
+
+  void _handleTap() {
+    final onTap = widget.onTap;
+    if (onTap == null) return;
+    HapticFeedback.selectionClick();
+    onTap();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: widget.onTap == null ? null : _handleTapDown,
+      onTapUp: widget.onTap == null ? null : _handleTapUp,
+      onTapCancel: widget.onTap == null ? null : _handleTapCancel,
+      onTap: widget.onTap == null ? null : _handleTap,
+      child: AnimatedScale(
+        scale: _pressed ? widget.pressedScale : 1.0,
+        duration: Duration(milliseconds: _pressed ? 90 : 280),
+        curve: _pressed ? Curves.easeOutCubic : Curves.easeOutBack,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+class _AnimatedChipEntrance extends StatelessWidget {
+  final Widget child;
+
+  const _AnimatedChipEntrance({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0.0, end: 1.0),
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutBack,
+      builder: (context, value, child) {
+        final opacity = value.clamp(0.0, 1.0);
+        return Opacity(
+          opacity: opacity,
+          child: Transform.scale(
+            scale: 0.85 + (0.15 * value),
+            child: child,
+          ),
+        );
+      },
+      child: child,
+    );
+  }
+}
+
 class _SelectablePillChip extends StatelessWidget {
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final double pressedScale;
 
   const _SelectablePillChip({
     required this.label,
     required this.selected,
     required this.onTap,
+    this.pressedScale = 0.93,
   });
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return _SpringyTap(
+      pressedScale: pressedScale,
       onTap: onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
-          color: selected ? const Color(0xFFFFF1F2) : const Color(0xFFFFFFFF),
+          color: selected ? const Color(0xFFECEFD9) : const Color(0xFFFAFBF7),
           borderRadius: BorderRadius.circular(24),
           border: Border.all(
             color: selected
-                ? const Color(0xFFE11D48)
-                : const Color(0xFFE2E8F0),
+                ? const Color(0xFF4D6B4B)
+                : const Color(0xFFD4DAC2),
             width: selected ? 1.4 : 1.0,
           ),
         ),
@@ -973,8 +1156,8 @@ class _SelectablePillChip extends StatelessWidget {
           label,
           style: TextStyle(
             color: selected
-                ? const Color(0xFFE11D48)
-                : const Color(0xFF475569),
+                ? const Color(0xFF1F2B21)
+                : const Color(0xFF58695A),
             fontSize: 13.5,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           ),
@@ -991,24 +1174,25 @@ class _AddCustomChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return _SpringyTap(
+      pressedScale: 0.93,
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
-          color: const Color(0xFFF8FAFC),
+          color: const Color(0xFFFFFFFF),
           borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: const Color(0xFFCBD5E1)),
+          border: Border.all(color: const Color(0xFF789575)),
         ),
         child: const Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.add_rounded, size: 16, color: Color(0xFF0F172A)),
+            Icon(Icons.add_rounded, size: 16, color: Color(0xFF4D6B4B)),
             SizedBox(width: 4),
             Text(
               'Add custom',
               style: TextStyle(
-                color: Color(0xFF0F172A),
+                color: Color(0xFF4D6B4B),
                 fontSize: 13.5,
                 fontWeight: FontWeight.w600,
               ),
@@ -1016,6 +1200,130 @@ class _AddCustomChip extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Dedicated stateful dialog so [TextEditingController] is disposed only
+/// after the pop route transition finishes (prevents `_dependents.isEmpty`).
+class _AddCustomItemDialog extends StatefulWidget {
+  final String title;
+  final String hint;
+
+  const _AddCustomItemDialog({
+    required this.title,
+    required this.hint,
+  });
+
+  @override
+  State<_AddCustomItemDialog> createState() => _AddCustomItemDialogState();
+}
+
+class _AddCustomItemDialogState extends State<_AddCustomItemDialog> {
+  final TextEditingController _controller = TextEditingController();
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  String _emptyErrorMessage() {
+    final lower = widget.title.toLowerCase();
+    if (lower.contains('allergy')) return 'Please enter a drug allergy';
+    if (lower.contains('condition')) return 'Please enter a health condition';
+    return 'Please enter a name before adding';
+  }
+
+  void _submit() {
+    final trimmed = _controller.text.trim();
+    if (trimmed.isEmpty) {
+      HapticFeedback.lightImpact();
+      setState(() => _errorText = _emptyErrorMessage());
+      return;
+    }
+    Navigator.of(context).pop(trimmed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: const Color(0xFFFAFBF7),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      title: Text(
+        widget.title,
+        style: const TextStyle(
+          color: Color(0xFF1F2B21),
+          fontSize: 18,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        textCapitalization: TextCapitalization.words,
+        style: const TextStyle(color: Color(0xFF1F2B21), fontSize: 14.5),
+        onChanged: (value) {
+          if (_errorText != null && value.trim().isNotEmpty) {
+            setState(() => _errorText = null);
+          }
+        },
+        decoration: InputDecoration(
+          hintText: widget.hint,
+          hintStyle: const TextStyle(color: Color(0xFF7D8E7E), fontSize: 13.5),
+          errorText: _errorText,
+          errorStyle: const TextStyle(color: Color(0xFFB84A4A), fontSize: 12),
+          filled: true,
+          fillColor: const Color(0xFFFFFFFF),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFFD4DAC2)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFFD4DAC2)),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFF789575), width: 1.5),
+          ),
+          errorBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFFB84A4A)),
+          ),
+          focusedErrorBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFFB84A4A), width: 1.5),
+          ),
+        ),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text(
+            'Cancel',
+            style: TextStyle(color: Color(0xFF58695A)),
+          ),
+        ),
+        ElevatedButton(
+          onPressed: _submit,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF1F2B21),
+            foregroundColor: const Color(0xFFFAFBF7),
+            disabledBackgroundColor: const Color(0xFFD4DAC2),
+            disabledForegroundColor: const Color(0xFF7D8E7E),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+          child: const Text(
+            'Add',
+            style: TextStyle(fontWeight: FontWeight.w700),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1040,33 +1348,42 @@ class _TactileCoralButtonState extends State<_TactileCoralButton> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isDisabled = widget.isLoading;
+    final Color bgColor = isDisabled
+        ? const Color(0xFFD4DAC2)
+        : (_pressed ? const Color(0xFF2D3D30) : const Color(0xFF1F2B21));
+    final Color fgColor =
+        isDisabled ? const Color(0xFF7D8E7E) : const Color(0xFFFAFBF7);
+
     return GestureDetector(
-      onTapDown: widget.isLoading ? null : (_) => setState(() => _pressed = true),
-      onTapUp: widget.isLoading ? null : (_) => setState(() => _pressed = false),
+      onTapDown: isDisabled ? null : (_) => setState(() => _pressed = true),
+      onTapUp: isDisabled ? null : (_) => setState(() => _pressed = false),
       onTapCancel: () => setState(() => _pressed = false),
-      onTap: widget.isLoading
+      onTap: isDisabled
           ? null
           : () {
-              HapticFeedback.lightImpact();
+              HapticFeedback.mediumImpact();
               widget.onPressed();
             },
       child: AnimatedScale(
-        scale: _pressed ? 0.98 : 1.0,
-        duration: const Duration(milliseconds: 100),
-        curve: Curves.easeOutCubic,
+        scale: _pressed ? 0.97 : 1.0,
+        duration: Duration(milliseconds: _pressed ? 90 : 280),
+        curve: _pressed ? Curves.easeOutCubic : Curves.easeOutBack,
         child: Container(
           width: double.infinity,
           height: 52,
           decoration: BoxDecoration(
-            color: const Color(0xFFE11D48),
+            color: bgColor,
             borderRadius: BorderRadius.circular(14),
-            boxShadow: [
-              BoxShadow(
-                color: const Color(0xFFE11D48).withValues(alpha: 0.24),
-                blurRadius: 12,
-                offset: const Offset(0, 4),
-              ),
-            ],
+            boxShadow: isDisabled
+                ? const []
+                : [
+                    BoxShadow(
+                      color: const Color(0xFF1F2B21).withValues(alpha: 0.18),
+                      blurRadius: 14,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
           ),
           alignment: Alignment.center,
           child: widget.isLoading
@@ -1074,14 +1391,14 @@ class _TactileCoralButtonState extends State<_TactileCoralButton> {
                   width: 22,
                   height: 22,
                   child: CircularProgressIndicator(
-                    color: Colors.white,
+                    color: Color(0xFF7D8E7E),
                     strokeWidth: 2.4,
                   ),
                 )
               : Text(
                   widget.label,
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: fgColor,
                     fontSize: 15.5,
                     fontWeight: FontWeight.w700,
                     letterSpacing: -0.1,

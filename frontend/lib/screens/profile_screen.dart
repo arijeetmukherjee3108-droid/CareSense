@@ -8,6 +8,7 @@ import 'package:frontend/screens/history_screen.dart';
 import 'package:frontend/screens/prescription_history_screen.dart';
 import 'package:frontend/screens/profile_edit_screen.dart';
 import 'package:frontend/core/api_constants.dart';
+import 'package:frontend/core/app_routes.dart';
 import 'package:frontend/main.dart';
 import 'login_screen.dart';
 
@@ -60,7 +61,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ElevatedButton(
             onPressed: () => Navigator.pop(context, true),
             style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.redAccent,
+              backgroundColor: Color(0xFFB84A4A),
               foregroundColor: Colors.white,
             ),
             child: const Text('Delete Permanently'),
@@ -153,9 +154,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
-    final cardColor = isDark ? const Color(0xFF1E2633) : Colors.white;
-    final textColor = isDark ? Colors.white : Colors.black87;
-    final subTextColor = isDark ? Colors.grey[400] : Colors.grey[600];
+    final cardColor = isDark ? const Color(0xFF1E261F) : const Color(0xFFFAFBF7);
+    final textColor = isDark ? const Color(0xFFF3F5EE) : const Color(0xFF1F2B21);
+    final subTextColor = isDark ? const Color(0xFFAAB5A8) : const Color(0xFF58695A);
+    final borderColor = isDark ? Colors.white12 : const Color(0xFFD4DAC2);
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
@@ -169,7 +171,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             onPressed: () async {
               final updated = await Navigator.push<bool>(
                 context,
-                MaterialPageRoute(
+                CareSensePageRoute(
                   builder: (context) => ProfileEditScreen(
                     isEditMode: true,
                     onSaved: _loadProfileData,
@@ -193,7 +195,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               onLongPress: _showDeveloperDialog,
               child: CircleAvatar(
                 radius: 50,
-                backgroundColor: theme.primaryColor.withOpacity(0.1),
+                backgroundColor: theme.primaryColor.withValues(alpha: 0.1),
                 backgroundImage: user?.photoURL != null ? NetworkImage(user!.photoURL!) : null,
                 child: user?.photoURL == null ? Icon(Icons.person, size: 50, color: theme.primaryColor) : null,
               ),
@@ -222,16 +224,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
               decoration: BoxDecoration(
                 color: cardColor,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.white12),
+                border: Border.all(color: borderColor),
               ),
               child: Column(
                 children: [
                   Text(
                     '$_totalScreenings',
                     style: const TextStyle(
-                      fontSize: 28, 
-                      fontWeight: FontWeight.bold, 
-                      color: Color(0xFF8B5CF6),
+                      fontSize: 28,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF4D6B4B),
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -244,12 +246,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Health Profile & Routine (Edit Mode)
+            // Health Profile (Edit Mode)
             Container(
               decoration: BoxDecoration(
-                color: const Color(0xFFFFFFFF),
+                color: cardColor,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
+                border: Border.all(color: borderColor),
               ),
               child: ListTile(
                 contentPadding:
@@ -258,38 +260,38 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   width: 42,
                   height: 42,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFFFF1F2),
+                    color: const Color(0xFFECEFD9),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: const Icon(
                     Icons.monitor_heart_rounded,
-                    color: Color(0xFFE11D48),
+                    color: Color(0xFF4D6B4B),
                     size: 22,
                   ),
                 ),
-                title: const Text(
+                title: Text(
                   'Health Profile',
                   style: TextStyle(
-                    color: Color(0xFF0F172A),
+                    color: textColor,
                     fontSize: 15,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                subtitle: const Text(
+                subtitle: Text(
                   'Personal details, allergies & health conditions',
                   style: TextStyle(
-                    color: Color(0xFF64748B),
+                    color: subTextColor,
                     fontSize: 12.5,
                   ),
                 ),
-                trailing: const Icon(
+                trailing: Icon(
                   Icons.chevron_right_rounded,
-                  color: Color(0xFF64748B),
+                  color: subTextColor,
                 ),
                 onTap: () async {
                   final updated = await Navigator.push<bool>(
                     context,
-                    MaterialPageRoute(
+                    CareSensePageRoute(
                       builder: (context) => const ProfileEditScreen(
                         isEditMode: true,
                       ),
@@ -308,22 +310,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
               decoration: BoxDecoration(
                 color: cardColor,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.white12),
+                border: Border.all(color: borderColor),
               ),
               child: SwitchListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
                 secondary: Container(
                   padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF8B5CF6).withOpacity(0.1),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFECEFD9),
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(Icons.dark_mode, color: Color(0xFF8B5CF6), size: 20),
+                  child: const Icon(Icons.dark_mode, color: Color(0xFF4D6B4B), size: 20),
                 ),
                 title: Text('Dark Mode', style: TextStyle(color: textColor, fontWeight: FontWeight.bold)),
                 subtitle: Text('Switch to a darker theme', style: TextStyle(color: subTextColor, fontSize: 12)),
                 value: _isDarkMode,
-                activeColor: const Color(0xFF8B5CF6),
+                activeThumbColor: const Color(0xFF789575),
                 onChanged: (bool value) {
                   setState(() {
                     _isDarkMode = value;
@@ -337,7 +339,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             // Screening History
             _buildActionCard(
               icon: Icons.history,
-              color: const Color(0xFF8B5CF6),
+              color: const Color(0xFF4D6B4B),
               title: 'Screening History',
               subtitle: 'View your past skin assessments',
               textColor: textColor,
@@ -346,7 +348,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               onTap: () async {
                 await Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (context) => const HistoryScreen()),
+                  CareSensePageRoute(builder: (context) => const HistoryScreen()),
                 );
                 _loadProfileData();
               },
@@ -356,7 +358,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             // Prescription History
             _buildActionCard(
               icon: Icons.receipt_long,
-              color: const Color(0xFF8B5CF6),
+              color: const Color(0xFF4D6B4B),
               title: 'Prescription History',
               subtitle: 'View your uploaded medications',
               textColor: textColor,
@@ -365,7 +367,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               onTap: () {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (context) => const PrescriptionHistoryScreen()),
+                  CareSensePageRoute(builder: (context) => const PrescriptionHistoryScreen()),
                 );
               },
             ),
@@ -383,7 +385,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         height: 18,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: Colors.redAccent,
+                          color: Color(0xFFB84A4A),
                         ),
                       )
                     : const Icon(Icons.delete_forever_rounded),
@@ -392,8 +394,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                 ),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.redAccent,
-                  side: BorderSide(color: Colors.redAccent.withValues(alpha: 0.6)),
+                  foregroundColor: const Color(0xFFB84A4A),
+                  side: BorderSide(color: const Color(0xFFB84A4A).withValues(alpha: 0.6)),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
                   ),
@@ -409,8 +411,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
               child: ElevatedButton(
                 onPressed: () => _logout(context),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.redAccent.withOpacity(0.1),
-                  foregroundColor: Colors.redAccent,
+                  backgroundColor: const Color(0xFFB84A4A).withValues(alpha: 0.12),
+                  foregroundColor: const Color(0xFFB84A4A),
                   elevation: 0,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
@@ -426,7 +428,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 32),
+            const SizedBox(height: 24),
           ],
         ),
       ),
@@ -447,14 +449,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
       decoration: BoxDecoration(
         color: cardColor,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white12),
+        border: Border.all(color: const Color(0xFFD4DAC2)),
       ),
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
         leading: Container(
           padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: color.withOpacity(0.1),
+          decoration: const BoxDecoration(
+            color: Color(0xFFECEFD9),
             shape: BoxShape.circle,
           ),
           child: Icon(icon, color: color, size: 20),

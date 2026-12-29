@@ -2,9 +2,195 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show TimeOfDay, ValueNotifier, debugPrint;
 import 'package:frontend/services/notification_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// Formats a numeric dose quantity with a clean human unit inferred from [dosageText]
+/// (e.g., `1` -> `'1 tablet'`, `1.5` -> `'1.5 tablets'`, `5` + `'5 ml syrup'` -> `'5 ml'`).
+String formatDoseQuantity(num qty, {String? dosageText}) {
+  final String numStr = qty == qty.roundToDouble()
+      ? qty.toInt().toString()
+      : qty.toString().replaceAll(RegExp(r'\.?0+$'), '');
+  final bool isSingular = qty == 1;
+  final String lower = (dosageText ?? '').toLowerCase();
+
+  final String unit;
+  if (lower.contains('capsule') || RegExp(r'\bcap(s)?\b').hasMatch(lower)) {
+    unit = isSingular ? 'capsule' : 'capsules';
+  } else if (lower.contains('ml') || lower.contains('syrup')) {
+    unit = 'ml';
+  } else if (lower.contains('drop')) {
+    unit = isSingular ? 'drop' : 'drops';
+  } else if (lower.contains('sachet')) {
+    unit = isSingular ? 'sachet' : 'sachets';
+  } else if (lower.contains('puff') || lower.contains('spray')) {
+    unit = isSingular ? 'puff' : 'puffs';
+  } else {
+    unit = isSingular ? 'tablet' : 'tablets';
+  }
+  return '$numStr $unit';
+}
+
+/// Allowed local clock window for a named daily medication slot.
+class DoseSlotRange {
+  final String key;
+  final String label;
+  final int minHour;
+  final int maxHour; // inclusive (minutes 0..59)
+  final String rangeLabel;
+  final String defaultTime24;
+
+  const DoseSlotRange({
+    required this.key,
+    required this.label,
+    required this.minHour,
+    required this.maxHour,
+    required this.rangeLabel,
+    required this.defaultTime24,
+  });
+}
+
+const Map<String, DoseSlotRange> kDoseSlotRanges = {
+  'morning': DoseSlotRange(
+    key: 'morning',
+    label: 'Morning',
+    minHour: 5,
+    maxHour: 11,
+    rangeLabel: '5:00 AM – 11:59 AM',
+    defaultTime24: '08:00',
+  ),
+  'afternoon': DoseSlotRange(
+    key: 'afternoon',
+    label: 'Afternoon',
+    minHour: 12,
+    maxHour: 16,
+    rangeLabel: '12:00 PM – 4:59 PM',
+    defaultTime24: '13:30',
+  ),
+  'evening': DoseSlotRange(
+    key: 'evening',
+    label: 'Evening',
+    minHour: 17,
+    maxHour: 19,
+    rangeLabel: '5:00 PM – 7:59 PM',
+    defaultTime24: '18:00',
+  ),
+  'night': DoseSlotRange(
+    key: 'night',
+    label: 'Night',
+    minHour: 20,
+    maxHour: 23,
+    rangeLabel: '8:00 PM – 11:59 PM',
+    defaultTime24: '21:00',
+  ),
+};
+
+/// Returns `true` when [time] falls strictly within [slotKey]'s allowed window.
+bool isTimeValidForSlot(String slotKey, TimeOfDay time) {
+  final range = kDoseSlotRanges[slotKey];
+  if (range == null) return true;
+  return time.hour >= range.minHour && time.hour <= range.maxHour;
+}
+
+/// Clamps [time] into [slotKey]'s allowed window so out-of-range times are never persisted.
+TimeOfDay clampTimeToSlot(String slotKey, TimeOfDay time) {
+  final range = kDoseSlotRanges[slotKey];
+  if (range == null) return time;
+  if (time.hour < range.minHour) {
+    return TimeOfDay(hour: range.minHour, minute: 0);
+  }
+  if (time.hour > range.maxHour) {
+    return TimeOfDay(hour: range.maxHour, minute: 59);
+  }
+  return time;
+}
+
+/// Time-slot action window for an untouched scheduled daily dose.
+enum DoseActionWindow { upcoming, active, missed, locked }
+
+/// Returns `true` when [date]'s local calendar date is strictly more than
+/// 3 calendar days before [now]'s local calendar date.
+bool isCalendarDateLocked(DateTime date, {DateTime? now}) {
+  final ref = (now ?? DateTime.now()).toLocal();
+  final localDate = date.toLocal();
+  final todayDate = DateTime(ref.year, ref.month, ref.day);
+  final targetDate = DateTime(localDate.year, localDate.month, localDate.day);
+  return todayDate.difference(targetDate).inDays > 3;
+}
+
+/// Returns whether an untouched scheduled dose is:
+/// - [DoseActionWindow.locked]: strictly more than 3 calendar days old (SOS exempt)
+/// - [DoseActionWindow.missed]: previous local calendar day (up to 3 days) or > 2 hours overdue today
+/// - [DoseActionWindow.upcoming]: more than [earlyWindow] before `scheduledFor` (or future day)
+/// - [DoseActionWindow.active]: from `scheduledFor - earlyWindow` through `scheduledFor + 2h`
+DoseActionWindow getDoseActionWindow(
+  DateTime scheduledFor, {
+  DateTime? now,
+  Duration earlyWindow = const Duration(minutes: 30),
+  bool isAsNeeded = false,
+}) {
+  final ref = (now ?? DateTime.now()).toLocal();
+  final localSched = scheduledFor.toLocal();
+  if (!isAsNeeded && isCalendarDateLocked(localSched, now: ref)) {
+    return DoseActionWindow.locked;
+  }
+  if (isDoseMissed(localSched, now: ref)) {
+    return DoseActionWindow.missed;
+  }
+  if (ref.isBefore(localSched.subtract(earlyWindow))) {
+    return DoseActionWindow.upcoming;
+  }
+  return DoseActionWindow.active;
+}
+
+/// Returns `true` when an untouched `'snoozed'` dose is still within its
+/// active snooze window: `now <= max(scheduledFor + 2 hours, snoozedUntil + 30 minutes)`.
+/// If `snoozedUntil` is null, falls back to `scheduledFor + 2 hours`.
+bool isSnoozedUntilActive(
+  DateTime scheduledFor,
+  DateTime? snoozedUntil,
+  DateTime now,
+) {
+  final ref = now.toLocal();
+  final localSched = scheduledFor.toLocal();
+  final DateTime baseExpiry = localSched.add(const Duration(hours: 2));
+  final DateTime cutoff;
+  if (snoozedUntil != null) {
+    final snoozeExpiry = snoozedUntil.toLocal().add(const Duration(minutes: 30));
+    cutoff = snoozeExpiry.isAfter(baseExpiry) ? snoozeExpiry : baseExpiry;
+  } else {
+    cutoff = baseExpiry;
+  }
+  return !ref.isAfter(cutoff);
+}
+
+/// Returns `true` when [log] represents an active (non-expired) `'snoozed'` dose.
+/// Once past `max(scheduledFor + 2h, snoozedUntil + 30m)`, returns `false` so
+/// callers automatically fall back to treating the dose as `Missed`.
+bool isSnoozeActive(
+  Map<String, dynamic>? log,
+  DateTime scheduledFor,
+  DateTime now,
+) {
+  if (log == null || log['status']?.toString() != 'snoozed') return false;
+  final rawSnooze = log['snoozed_until']?.toString();
+  final parsedSnooze =
+      rawSnooze != null ? DateTime.tryParse(rawSnooze)?.toLocal() : null;
+  return isSnoozedUntilActive(scheduledFor, parsedSnooze, now);
+}
+
+/// Returns `true` when an untouched scheduled dose should be treated as missed:
+/// any previous local calendar day, or more than 2 hours past its scheduled time today.
+bool isDoseMissed(DateTime scheduledFor, {DateTime? now}) {
+  final ref = (now ?? DateTime.now()).toLocal();
+  final localSched = scheduledFor.toLocal();
+  final today = DateTime(ref.year, ref.month, ref.day);
+  final schedDay = DateTime(localSched.year, localSched.month, localSched.day);
+  if (schedDay.isBefore(today)) return true;
+  if (schedDay.isAfter(today)) return false;
+  return ref.isAfter(localSched.add(const Duration(hours: 2)));
+}
 
 class AdherenceSummary {
   final int days;
@@ -28,6 +214,9 @@ class AdherenceSummary {
 
 class DoseLogService {
   static const String storageKey = 'dose_logs';
+
+  /// Broadcasts every local dose log write so Home, Meds, and dock badge stay in sync.
+  static final ValueNotifier<int> changesTick = ValueNotifier<int>(0);
 
   static String generateUuidV4() {
     final rng = Random.secure();
@@ -117,6 +306,8 @@ class DoseLogService {
   /// Records a dose event using the locked DB-ready `dose_logs` schema.
   /// For non-`as_needed` slots, updates an existing log for the same
   /// `medication_id + slot + local date` when switching between `taken`/`skipped`/`snoozed`.
+  /// When [isRetroactive] is `true`, `taken_at` is stored as `null` and
+  /// `is_retroactive` is flagged so UI and CSV exports omit misleading clock times.
   static Future<Map<String, dynamic>> recordDoseLog({
     required String medicationId,
     required String slot,
@@ -124,7 +315,9 @@ class DoseLogService {
     required String status,
     DateTime? scheduledFor,
     DateTime? loggedAt,
+    DateTime? snoozedUntil,
     String? userId,
+    bool isRetroactive = false,
     bool synced = false,
   }) async {
     assert(
@@ -159,6 +352,10 @@ class DoseLogService {
     final String? scheduledForIso =
         slot == 'as_needed' || scheduledFor == null ? null : formatIsoWithOffset(scheduledFor);
     final String loggedAtIso = formatIsoWithOffset(logTime);
+    final String? takenAtIso =
+        status == 'taken' && !isRetroactive ? loggedAtIso : null;
+    final String? snoozedUntilIso =
+        status == 'snoozed' && snoozedUntil != null ? formatIsoWithOffset(snoozedUntil) : null;
 
     int existingIndex = -1;
     if (slot != 'as_needed') {
@@ -191,6 +388,9 @@ class DoseLogService {
         'dose_amount': doseAmount,
         'status': status,
         'logged_at': loggedAtIso,
+        'taken_at': takenAtIso,
+        if (isRetroactive) 'is_retroactive': true,
+        'snoozed_until': ?snoozedUntilIso,
         'synced': synced,
       };
       logs[existingIndex] = entry;
@@ -204,12 +404,16 @@ class DoseLogService {
         'dose_amount': doseAmount,
         'status': status,
         'logged_at': loggedAtIso,
+        'taken_at': takenAtIso,
+        if (isRetroactive) 'is_retroactive': true,
+        'snoozed_until': ?snoozedUntilIso,
         'synced': synced,
       };
       logs.add(entry);
     }
 
     await prefs.setString(storageKey, jsonEncode(logs));
+    changesTick.value++;
     return entry;
   }
 
@@ -255,6 +459,7 @@ class DoseLogService {
     int expectedDoses = 0;
     int takenDoses = 0;
     int skippedDoses = 0;
+    int missedDoses = 0;
 
     for (final rawMed in medications) {
       if (rawMed is! Map) continue;
@@ -263,6 +468,12 @@ class DoseLogService {
 
       final slotDoses = med['slot_doses'];
       if (slotDoses is! Map || slotDoses.isEmpty) continue;
+
+      final slotTimes = med['slot_times'] is Map
+          ? Map<String, String>.from(
+              (med['slot_times'] as Map).map((k, v) => MapEntry('$k', '$v')),
+            )
+          : NotificationService.defaultSlotTimes;
 
       final startStr = med['start_date']?.toString();
       final parsedStart =
@@ -291,18 +502,31 @@ class DoseLogService {
           day = day.add(const Duration(days: 1))) {
         final dateKey = localDateKey(day);
         for (final slot in slotDoses.keys) {
-          expectedDoses++;
           final status = logStatusMap['$medId|$dateKey|$slot'];
           if (status == 'taken') {
+            expectedDoses++;
             takenDoses++;
           } else if (status == 'skipped') {
+            expectedDoses++;
             skippedDoses++;
+          } else {
+            final timeStr = slotTimes[slot.toString()] ??
+                NotificationService.defaultSlotTimes[slot.toString()] ??
+                '08:00';
+            final parts = timeStr.split(':');
+            final hour = int.tryParse(parts[0]) ?? 8;
+            final minute = parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
+            final scheduledFor =
+                DateTime(day.year, day.month, day.day, hour, minute);
+            if (isDoseMissed(scheduledFor, now: refLocal)) {
+              expectedDoses++;
+              missedDoses++;
+            }
           }
         }
       }
     }
 
-    final int missedDoses = max(0, expectedDoses - takenDoses - skippedDoses);
     final double? percent =
         expectedDoses == 0 ? null : (takenDoses / expectedDoses * 100.0);
 
@@ -341,6 +565,15 @@ class DoseLogService {
       final medId = (rawLog['medication_id'] ?? '').toString();
       final med = medsById[medId];
 
+      final String status = (rawLog['status'] ?? '').toString();
+      final bool isRetroactive = rawLog['is_retroactive'] == true ||
+          (status == 'taken' &&
+              rawLog.containsKey('taken_at') &&
+              rawLog['taken_at'] == null);
+      final String exportedTime = isRetroactive
+          ? 'Retroactive'
+          : (rawLog['taken_at'] ?? rawLog['logged_at'] ?? '').toString();
+
       final row = [
         patientName,
         rangeLabel,
@@ -350,8 +583,8 @@ class DoseLogService {
         (rawLog['slot'] ?? '').toString(),
         (rawLog['dose_amount'] ?? '').toString(),
         (rawLog['scheduled_for'] ?? '').toString(),
-        (rawLog['status'] ?? '').toString(),
-        (rawLog['logged_at'] ?? '').toString(),
+        status,
+        exportedTime,
       ];
 
       buffer.writeln(row.map(_csvEscape).join(','));

@@ -63,11 +63,14 @@ class SyncService {
   static bool isValidUuid(String? id) =>
       id != null && _uuidV4Regex.hasMatch(id.trim());
 
+  static const Duration _defaultSyncTimeout = Duration(seconds: 12);
+
   /// Generic queued-execution helper used by [syncAll] so overlapping triggers
-  /// never drop a pending write.
+  /// never drop a pending write or leave [statusNotifier] stuck in `syncing`.
   static Future<SyncResult> _executeWithQueue(
-    Future<SyncResult> Function() action,
-  ) async {
+    Future<SyncResult> Function() action, {
+    Duration timeout = _defaultSyncTimeout,
+  }) async {
     if (_isSyncing) {
       _syncPending = true;
       return const SyncResult(
@@ -77,26 +80,44 @@ class SyncService {
     }
 
     _isSyncing = true;
-    SyncResult result = const SyncResult(success: false);
     try {
-      result = await action();
-      return result;
+      return await action().timeout(timeout);
+    } on TimeoutException {
+      _wasOffline = true;
+      statusNotifier.value = SyncState.offline;
+      debugPrint('[Sync] Timed out after ${timeout.inSeconds}s');
+      return const SyncResult(
+        success: false,
+        message: 'Sync timed out — saved locally.',
+      );
+    } catch (e) {
+      _wasOffline = true;
+      statusNotifier.value = SyncState.offline;
+      debugPrint('[Sync] Unexpected error in queued sync: $e');
+      return const SyncResult(
+        success: false,
+        message: 'Offline — changes saved locally.',
+      );
     } finally {
       _isSyncing = false;
+      if (statusNotifier.value == SyncState.syncing) {
+        statusNotifier.value = SyncState.offline;
+      }
       if (_syncPending) {
         _syncPending = false;
         // Run one follow-up pass immediately so queued writes are never dropped.
-        unawaited(_executeWithQueue(action));
+        unawaited(_executeWithQueue(action, timeout: timeout));
       }
     }
   }
 
-  /// Exposed for unit testing the `_isSyncing` / `_syncPending` queue contract.
+  /// Exposed for unit testing the `_isSyncing` / `_syncPending` queue & timeout contract.
   @visibleForTesting
   static Future<SyncResult> runQueuedForTest(
-    Future<SyncResult> Function() action,
-  ) =>
-      _executeWithQueue(action);
+    Future<SyncResult> Function() action, {
+    Duration timeout = _defaultSyncTimeout,
+  }) =>
+      _executeWithQueue(action, timeout: timeout);
 
   /// Idempotent app-wide auto-sync initializer. Call once in `main()`.
   static void startAutoSync() {
@@ -327,19 +348,19 @@ class SyncService {
         case 'GET':
           return http
               .get(uri, headers: headers)
-              .timeout(const Duration(seconds: 20));
+              .timeout(const Duration(seconds: 12));
         case 'POST':
           return http
               .post(uri, headers: headers, body: bodyStr)
-              .timeout(const Duration(seconds: 20));
+              .timeout(const Duration(seconds: 12));
         case 'PUT':
           return http
               .put(uri, headers: headers, body: bodyStr)
-              .timeout(const Duration(seconds: 20));
+              .timeout(const Duration(seconds: 12));
         case 'DELETE':
           return http
               .delete(uri, headers: headers)
-              .timeout(const Duration(seconds: 20));
+              .timeout(const Duration(seconds: 12));
         default:
           throw UnsupportedError('Unsupported HTTP method: $method');
       }

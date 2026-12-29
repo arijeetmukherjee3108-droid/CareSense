@@ -149,5 +149,26 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(runs, 2);
     });
+
+    test('timed-out or failing sync always exits syncing state to offline', () async {
+      SyncService.statusNotifier.value = SyncState.syncing;
+
+      final timedOut = await SyncService.runQueuedForTest(
+        () async {
+          await Future<void>.delayed(const Duration(seconds: 2));
+          return const SyncResult(success: true);
+        },
+        timeout: const Duration(milliseconds: 30),
+      );
+      expect(timedOut.success, false);
+      expect(SyncService.statusNotifier.value, SyncState.offline);
+
+      SyncService.statusNotifier.value = SyncState.syncing;
+      final failed = await SyncService.runQueuedForTest(
+        () async => throw Exception('network down'),
+      );
+      expect(failed.success, false);
+      expect(SyncService.statusNotifier.value, SyncState.offline);
+    });
   });
 }

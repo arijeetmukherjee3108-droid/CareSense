@@ -31,17 +31,17 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  static const Color _bgWhite = Color(0xFFFFFFFF);
-  static const Color _coralPrimary = Color(0xFFE11D48);
-  static const Color _blushSoft = Color(0xFFFFF1F2);
-  static const Color _blushTint = Color(0xFFFFE4E6);
-  static const Color _navy = Color(0xFF0F172A);
-  static const Color _slate = Color(0xFF475569);
-  static const Color _mutedSlate = Color(0xFF64748B);
-  static const Color _border = Color(0xFFE2E8F0);
-  static const Color _surface = Color(0xFFF8FAFC);
-  static const Color _trackBg = Color(0xFFF1F5F9);
-  static const Color _success = Color(0xFF16A34A);
+  static const Color _bgWhite = Color(0xFFFAFBF7);
+  static const Color _coralPrimary = Color(0xFF789575);
+  static const Color _blushSoft = Color(0xFFE5E8CE);
+  static const Color _blushTint = Color(0xFFECEFD9);
+  static const Color _navy = Color(0xFF1F2B21);
+  static const Color _slate = Color(0xFF58695A);
+  static const Color _mutedSlate = Color(0xFF7D8E7E);
+  static const Color _border = Color(0xFFD4DAC2);
+  static const Color _surface = Color(0xFFFAFBF7);
+  static const Color _trackBg = Color(0xFFECEFD9);
+  static const Color _success = Color(0xFF3F7D58);
 
   static const int _initialPage = 4000;
 
@@ -420,11 +420,11 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFDC2626)),
+        borderSide: const BorderSide(color: Color(0xFFB84A4A)),
       ),
       focusedErrorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFDC2626), width: 1.6),
+        borderSide: const BorderSide(color: Color(0xFFB84A4A), width: 1.6),
       ),
     );
   }
