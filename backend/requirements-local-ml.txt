@@ -1,0 +1,7 @@
+# Local-only ML dependencies for experimental Skin Spot Check demos (do NOT install on Render Free 512 MB).
+tensorflow
+keras
+pandas
+matplotlib
+seaborn
+scikit-learn

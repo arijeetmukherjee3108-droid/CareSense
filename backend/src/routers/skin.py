@@ -2,25 +2,67 @@
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import logging
 import os
 
-import numpy as np
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from PIL import Image
+from fastapi.responses import JSONResponse
 
 logger = logging.getLogger("caresense.skin")
 router = APIRouter(tags=["skin"])
 
 LABEL_CLASSES = ["akiec", "bcc", "bkl", "df", "mel", "nv", "vasc"]
+SCREENING_DISABLED_PAYLOAD = {
+    "code": "SCREENING_DISABLED",
+    "detail": (
+        "Skin Spot Check is disabled in cloud preview mode. Run the backend "
+        "locally with model_best.keras to use this experimental feature."
+    ),
+}
+
 _model = None
 _model_load_attempted = False
 
 
+def get_model_path() -> str:
+    base_dir = os.path.dirname(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    )
+    outputs_path = os.path.join(base_dir, "outputs", "model_best.keras")
+    if os.path.exists(outputs_path):
+        return outputs_path
+    root_path = os.path.join(base_dir, "model_best.keras")
+    if os.path.exists(root_path):
+        return root_path
+    return outputs_path
+
+
 def is_skin_model_enabled() -> bool:
-    raw = os.environ.get("ENABLE_SKIN_MODEL", "true").strip().lower()
-    return raw not in ("false", "0", "no", "off")
+    raw = os.environ.get("ENABLE_SKIN_SCREENING")
+    if raw is None:
+        raw = os.environ.get("ENABLE_SKIN_MODEL", "true")
+    return raw.strip().lower() not in ("false", "0", "no", "off")
+
+
+def is_tensorflow_importable() -> bool:
+    try:
+        return importlib.util.find_spec("tensorflow") is not None
+    except Exception:
+        return False
+
+
+def is_skin_screening_available() -> bool:
+    return (
+        is_skin_model_enabled()
+        and is_tensorflow_importable()
+        and os.path.exists(get_model_path())
+    )
+
+
+def _disabled_response() -> JSONResponse:
+    return JSONResponse(status_code=503, content=dict(SCREENING_DISABLED_PAYLOAD))
 
 
 def _get_model():
@@ -34,11 +76,10 @@ def _get_model():
     try:
         import tensorflow as tf
     except ImportError:
-        logger.warning("TensorFlow is not installed; skin classifier disabled.")
+        logger.warning("TensorFlow is not installed; skin screening disabled.")
         return None
 
-    base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    model_path = os.path.join(base_dir, "outputs", "model_best.keras")
+    model_path = get_model_path()
     if os.path.exists(model_path):
         _model = tf.keras.models.load_model(model_path)
         logger.info("Skin model loaded from %s.", model_path)
@@ -48,28 +89,25 @@ def _get_model():
 
 
 def _run_prediction(contents: bytes, age: float, sex: str, localization: str):
-    if not is_skin_model_enabled():
-        raise HTTPException(
-            status_code=503,
-            detail="Skin classifier is disabled on this lightweight deployment.",
-        )
+    if not is_skin_screening_available():
+        return _disabled_response()
 
     try:
+        import numpy as np
         import tensorflow as tf
+        from PIL import Image
         from src.gradcam import (
             apply_gradcam,
             encode_image_to_base64,
             make_gradcam_heatmap,
         )
     except ImportError:
-        raise HTTPException(
-            status_code=503,
-            detail="Skin classifier is disabled on this lightweight deployment.",
-        )
+        logger.warning("ML dependencies unavailable; skin screening disabled.")
+        return _disabled_response()
 
     loaded_model = _get_model()
     if loaded_model is None:
-        raise HTTPException(status_code=503, detail="Model is not loaded.")
+        return _disabled_response()
 
     try:
         img = Image.open(io.BytesIO(contents)).convert("RGB")
@@ -117,9 +155,13 @@ def _run_prediction(contents: bytes, age: float, sex: str, localization: str):
         temp_img_path = "temp_uploaded.jpg"
         img.save(temp_img_path)
         heatmap = make_gradcam_heatmap(
-            img_array, metadata_input, loaded_model, "top_activation", pred_index=predicted_class_idx
+            img_array,
+            metadata_input,
+            loaded_model,
+            "top_activation",
+            pred_index=predicted_class_idx,
         )
-        superimposed_img = apply_gradcam(temp_img_path, heatmap, alpha=0.5)
+        superimposed_img = apply_gradcam(temp_img_path, heatmap)
         heatmap_base64 = encode_image_to_base64(superimposed_img)
         if os.path.exists(temp_img_path):
             os.remove(temp_img_path)
@@ -138,6 +180,16 @@ def _run_prediction(contents: bytes, age: float, sex: str, localization: str):
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/screening/status")
+def screening_status():
+    return {
+        "skin_screening_available": is_skin_screening_available(),
+        "enabled": is_skin_model_enabled(),
+        "tensorflow_installed": is_tensorflow_importable(),
+        "model_present": os.path.exists(get_model_path()),
+    }
 
 
 @router.post("/screening/predict")

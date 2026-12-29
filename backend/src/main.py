@@ -63,9 +63,11 @@ def root():
 @app.get("/health")
 def health_check():
     db_ok = check_db_connection()
+    screening_available = skin.is_skin_screening_available()
     return {
         "status": "ok",
         "db": "connected" if db_ok else "error",
         "skin_model_enabled": skin.is_skin_model_enabled(),
+        "skin_screening_available": screening_available,
         "auth_configured": is_auth_configured(),
     }

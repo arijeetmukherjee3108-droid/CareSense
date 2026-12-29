@@ -12,12 +12,15 @@ BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
-# Ensure skin model is disabled during lightweight API tests
+# Ensure skin screening is disabled during lightweight API tests
+os.environ["ENABLE_SKIN_SCREENING"] = "false"
 os.environ["ENABLE_SKIN_MODEL"] = "false"
 
+from unittest.mock import patch  # noqa: E402
 from src.auth import AuthenticatedUser, get_current_user  # noqa: E402
 from src.db import Base, get_db  # noqa: E402
 from src.main import app  # noqa: E402
+from src.routers import skin  # noqa: E402
 
 
 class TestPhase4API(unittest.TestCase):
@@ -57,8 +60,10 @@ class TestPhase4API(unittest.TestCase):
         self.assertEqual(body["status"], "ok")
         self.assertIn(body["db"], ("connected", "error"))
         self.assertIn("skin_model_enabled", body)
+        self.assertIn("skin_screening_available", body)
         self.assertIn("auth_configured", body)
         self.assertFalse(body["skin_model_enabled"])
+        self.assertFalse(body["skin_screening_available"])
 
     def test_protected_endpoints_return_401_without_auth_header(self):
         app.dependency_overrides.pop(get_current_user, None)
@@ -223,13 +228,63 @@ class TestPhase4API(unittest.TestCase):
         self.assertEqual(len(self.client.get("/dose-logs").json()["dose_logs"]), 1)
 
     def test_skin_endpoint_returns_503_when_disabled(self):
-        resp = self.client.post(
-            "/predict",
-            files={"file": ("test.jpg", b"fake", "image/jpeg")},
-            data={"age": 30, "sex": "male", "localization": "back"},
+        for path in ("/screening/predict", "/predict"):
+            resp = self.client.post(
+                path,
+                files={"file": ("test.jpg", b"fake", "image/jpeg")},
+                data={"age": 30, "sex": "male", "localization": "back"},
+            )
+            self.assertEqual(resp.status_code, 503, msg=f"{path} should return 503")
+            body = resp.json()
+            self.assertEqual(body["code"], "SCREENING_DISABLED")
+            self.assertIn("disabled", body["detail"].lower())
+
+        status_resp = self.client.get("/screening/status")
+        self.assertEqual(status_resp.status_code, 200)
+        self.assertFalse(status_resp.json()["skin_screening_available"])
+
+    def test_skin_endpoint_returns_503_when_enabled_but_model_missing(self):
+        with patch.dict(os.environ, {"ENABLE_SKIN_SCREENING": "true"}, clear=False):
+            with patch.object(skin, "get_model_path", return_value="/nonexistent/model_best.keras"):
+                health = self.client.get("/health")
+                self.assertEqual(health.status_code, 200)
+                self.assertFalse(health.json()["skin_screening_available"])
+
+                resp = self.client.post(
+                    "/screening/predict",
+                    files={"file": ("test.jpg", b"fake", "image/jpeg")},
+                    data={"age": 30, "sex": "male", "localization": "back"},
+                )
+                self.assertEqual(resp.status_code, 503)
+                self.assertEqual(resp.json()["code"], "SCREENING_DISABLED")
+
+    def test_skin_module_does_not_import_tensorflow_at_startup(self):
+        import subprocess
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; import src.main; assert 'tensorflow' not in sys.modules",
+            ],
+            cwd=BACKEND_DIR,
+            capture_output=True,
+            text=True,
         )
-        self.assertEqual(resp.status_code, 503)
-        self.assertIn("disabled", resp.json()["detail"].lower())
+        self.assertEqual(
+            result.returncode,
+            0,
+            msg=f"Fresh src.main import pulled in tensorflow: {result.stderr}",
+        )
+        with patch.dict(os.environ, {"ENABLE_SKIN_SCREENING": "true"}, clear=False):
+            with patch.object(skin, "is_tensorflow_importable", return_value=False):
+                self.assertFalse(skin.is_skin_screening_available())
+                resp = self.client.post(
+                    "/screening/predict",
+                    files={"file": ("test.jpg", b"fake", "image/jpeg")},
+                    data={"age": 30, "sex": "male", "localization": "back"},
+                )
+                self.assertEqual(resp.status_code, 503)
+                self.assertEqual(resp.json()["code"], "SCREENING_DISABLED")
 
     def test_users_sync_requires_auth(self):
         app.dependency_overrides.pop(get_current_user, None)
