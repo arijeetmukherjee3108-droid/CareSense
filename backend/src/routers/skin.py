@@ -93,14 +93,16 @@ def _run_prediction(contents: bytes, age: float, sex: str, localization: str):
         return _disabled_response()
 
     try:
+        import cv2
         import numpy as np
         import tensorflow as tf
         from PIL import Image
         from src.gradcam import (
-            apply_gradcam,
+            apply_gradcam_array,
             encode_image_to_base64,
             make_gradcam_heatmap,
         )
+        from src.services.hair_removal import apply_hair_bandpass_gate
     except ImportError:
         logger.warning("ML dependencies unavailable; skin screening disabled.")
         return _disabled_response()
@@ -110,9 +112,12 @@ def _run_prediction(contents: bytes, age: float, sex: str, localization: str):
         return _disabled_response()
 
     try:
-        img = Image.open(io.BytesIO(contents)).convert("RGB")
-        img = img.resize((224, 224))
-        img_array = tf.keras.preprocessing.image.img_to_array(img)
+        raw_img = Image.open(io.BytesIO(contents)).convert("RGB").resize((224, 224))
+        raw_rgb = np.array(raw_img)
+        hair_gate = apply_hair_bandpass_gate(raw_rgb, color_space="rgb")
+
+        gated_img = Image.fromarray(hair_gate.image)
+        img_array = tf.keras.preprocessing.image.img_to_array(gated_img)
         img_array = tf.expand_dims(img_array, 0)
         img_array = tf.keras.applications.efficientnet.preprocess_input(img_array)
 
@@ -152,8 +157,7 @@ def _run_prediction(contents: bytes, age: float, sex: str, localization: str):
         predicted_class_idx = int(np.argmax(predictions[0]))
         predicted_class = LABEL_CLASSES[predicted_class_idx]
 
-        temp_img_path = "temp_uploaded.jpg"
-        img.save(temp_img_path)
+        # Compute Grad-CAM on the band-pass gated image, blend onto the untouched original.
         heatmap = make_gradcam_heatmap(
             img_array,
             metadata_input,
@@ -161,10 +165,9 @@ def _run_prediction(contents: bytes, age: float, sex: str, localization: str):
             "top_activation",
             pred_index=predicted_class_idx,
         )
-        superimposed_img = apply_gradcam(temp_img_path, heatmap)
+        raw_bgr = cv2.cvtColor(raw_rgb, cv2.COLOR_RGB2BGR)
+        superimposed_img = apply_gradcam_array(raw_bgr, heatmap)
         heatmap_base64 = encode_image_to_base64(superimposed_img)
-        if os.path.exists(temp_img_path):
-            os.remove(temp_img_path)
 
         high_risk = ["mel", "bcc", "akiec"]
         risk_tier = "High" if predicted_class in high_risk else "Low/Moderate"
@@ -175,6 +178,10 @@ def _run_prediction(contents: bytes, age: float, sex: str, localization: str):
             "risk_tier": risk_tier,
             "message": "Experimental screening support only — consult a dermatologist for evaluation.",
             "heatmap_base64": heatmap_base64,
+            "hair_ratio": round(float(hair_gate.hair_ratio), 4),
+            "occlusion_zone": hair_gate.occlusion_zone,
+            "hair_removal_applied": hair_gate.hair_removal_applied,
+            "quality_warning": hair_gate.quality_warning,
         }
     except HTTPException:
         raise

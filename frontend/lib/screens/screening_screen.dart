@@ -488,6 +488,16 @@ class _ScreeningScreenState extends State<ScreeningScreen>
 
       if (response.statusCode == 200) {
         final data = jsonDecode(respStr);
+        final rawWarning = data['quality_warning'];
+        final String? qualityWarning =
+            (rawWarning is String && rawWarning.trim().isNotEmpty)
+                ? rawWarning.trim()
+                : null;
+        final bool hairRemovalApplied = data['hair_removal_applied'] == true;
+        final String? occlusionZone = data['occlusion_zone']?.toString();
+        final double? hairRatio = data['hair_ratio'] is num
+            ? (data['hair_ratio'] as num).toDouble()
+            : null;
 
         await HistoryService.saveResult({
           'date': DateTime.now().toIso8601String(),
@@ -500,6 +510,10 @@ class _ScreeningScreenState extends State<ScreeningScreen>
           'message': data['message'],
           'heatmapBase64': data['heatmap_base64'],
           'imagePath': _image!.path,
+          'hairRatio': ?hairRatio,
+          'occlusionZone': ?occlusionZone,
+          'hairRemovalApplied': hairRemovalApplied,
+          'qualityWarning': ?qualityWarning,
         });
 
         if (!mounted) return;
@@ -516,6 +530,10 @@ class _ScreeningScreenState extends State<ScreeningScreen>
               age: _age,
               gender: _gender,
               localization: _localization,
+              hairRatio: hairRatio,
+              occlusionZone: occlusionZone,
+              hairRemovalApplied: hairRemovalApplied,
+              qualityWarning: qualityWarning,
             ),
           ),
         );

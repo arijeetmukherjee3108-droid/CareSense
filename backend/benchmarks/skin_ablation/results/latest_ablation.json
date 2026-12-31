@@ -1,0 +1,358 @@
+{
+  "generated_at": "2026-12-29T07:36:46.283723+00:00",
+  "mode": "stress-test",
+  "model_path": "D:\\CareSense\\backend\\outputs\\model_best.keras",
+  "hair_threshold": 0.015,
+  "max_hair_ratio": 0.15,
+  "kernel_size": 11,
+  "blackhat_threshold": 28,
+  "samples_per_level": 12,
+  "by_level": {
+    "none": {
+      "raw": {
+        "samples": 12,
+        "top1_consistency": 1.0,
+        "prob_l1_drift_mean": 0.0,
+        "gradcam_cosine_mean": 1.0,
+        "hair_ratio_mean": 0.0,
+        "applied_rate": 0.0,
+        "dullrazor_latency": {
+          "mean_ms": 0.0,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0
+        }
+      },
+      "dullrazor_always": {
+        "samples": 12,
+        "top1_consistency": 1.0,
+        "prob_l1_drift_mean": 0.0,
+        "gradcam_cosine_mean": 1.0,
+        "hair_ratio_mean": 0.0,
+        "applied_rate": 1.0,
+        "dullrazor_latency": {
+          "mean_ms": 0.84,
+          "p50_ms": 0.39,
+          "p95_ms": 3.01
+        }
+      },
+      "dullrazor_conditional": {
+        "samples": 12,
+        "top1_consistency": 1.0,
+        "prob_l1_drift_mean": 0.0,
+        "gradcam_cosine_mean": 1.0,
+        "hair_ratio_mean": 0.0,
+        "applied_rate": 0.0,
+        "dullrazor_latency": {
+          "mean_ms": 0.25,
+          "p50_ms": 0.24,
+          "p95_ms": 0.37
+        }
+      },
+      "dullrazor_bandpass": {
+        "samples": 12,
+        "top1_consistency": 1.0,
+        "prob_l1_drift_mean": 0.0,
+        "gradcam_cosine_mean": 1.0,
+        "hair_ratio_mean": 0.0,
+        "applied_rate": 0.0,
+        "dullrazor_latency": {
+          "mean_ms": 0.24,
+          "p50_ms": 0.23,
+          "p95_ms": 0.39
+        }
+      }
+    },
+    "moderate": {
+      "raw": {
+        "samples": 12,
+        "top1_consistency": 0.5,
+        "prob_l1_drift_mean": 0.7894,
+        "gradcam_cosine_mean": 0.3011,
+        "hair_ratio_mean": 0.089,
+        "applied_rate": 0.0,
+        "dullrazor_latency": {
+          "mean_ms": 0.0,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0
+        }
+      },
+      "dullrazor_always": {
+        "samples": 12,
+        "top1_consistency": 0.6667,
+        "prob_l1_drift_mean": 0.3004,
+        "gradcam_cosine_mean": 0.9074,
+        "hair_ratio_mean": 0.089,
+        "applied_rate": 1.0,
+        "dullrazor_latency": {
+          "mean_ms": 13.24,
+          "p50_ms": 14.15,
+          "p95_ms": 17.89
+        }
+      },
+      "dullrazor_conditional": {
+        "samples": 12,
+        "top1_consistency": 0.6667,
+        "prob_l1_drift_mean": 0.3004,
+        "gradcam_cosine_mean": 0.9074,
+        "hair_ratio_mean": 0.089,
+        "applied_rate": 1.0,
+        "dullrazor_latency": {
+          "mean_ms": 13.28,
+          "p50_ms": 12.83,
+          "p95_ms": 20.94
+        }
+      },
+      "dullrazor_bandpass": {
+        "samples": 12,
+        "top1_consistency": 0.6667,
+        "prob_l1_drift_mean": 0.3004,
+        "gradcam_cosine_mean": 0.9074,
+        "hair_ratio_mean": 0.089,
+        "applied_rate": 1.0,
+        "dullrazor_latency": {
+          "mean_ms": 11.15,
+          "p50_ms": 11.31,
+          "p95_ms": 20.35
+        }
+      }
+    },
+    "heavy": {
+      "raw": {
+        "samples": 12,
+        "top1_consistency": 0.5833,
+        "prob_l1_drift_mean": 0.6176,
+        "gradcam_cosine_mean": 0.3549,
+        "hair_ratio_mean": 0.2321,
+        "applied_rate": 0.0,
+        "dullrazor_latency": {
+          "mean_ms": 0.0,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0
+        }
+      },
+      "dullrazor_always": {
+        "samples": 12,
+        "top1_consistency": 0.5,
+        "prob_l1_drift_mean": 0.7717,
+        "gradcam_cosine_mean": 0.3985,
+        "hair_ratio_mean": 0.2321,
+        "applied_rate": 1.0,
+        "dullrazor_latency": {
+          "mean_ms": 28.78,
+          "p50_ms": 28.86,
+          "p95_ms": 38.4
+        }
+      },
+      "dullrazor_conditional": {
+        "samples": 12,
+        "top1_consistency": 0.5,
+        "prob_l1_drift_mean": 0.7717,
+        "gradcam_cosine_mean": 0.3985,
+        "hair_ratio_mean": 0.2321,
+        "applied_rate": 1.0,
+        "dullrazor_latency": {
+          "mean_ms": 28.32,
+          "p50_ms": 24.9,
+          "p95_ms": 42.64
+        }
+      },
+      "dullrazor_bandpass": {
+        "samples": 12,
+        "top1_consistency": 0.5833,
+        "prob_l1_drift_mean": 0.6176,
+        "gradcam_cosine_mean": 0.3549,
+        "hair_ratio_mean": 0.2321,
+        "applied_rate": 0.0,
+        "dullrazor_latency": {
+          "mean_ms": 0.38,
+          "p50_ms": 0.36,
+          "p95_ms": 0.55
+        }
+      }
+    }
+  },
+  "flip_examples": [
+    {
+      "image_id": "synth_lesion_01",
+      "level": "heavy",
+      "ref": "bkl",
+      "raw": "nv",
+      "raw_conf": 0.9104,
+      "dullrazor_always": "bkl",
+      "always_conf": 0.7407,
+      "dullrazor_conditional": "bkl",
+      "cond_conf": 0.7407,
+      "dullrazor_bandpass": "nv",
+      "bp_conf": 0.9104
+    },
+    {
+      "image_id": "synth_lesion_02",
+      "level": "heavy",
+      "ref": "bkl",
+      "raw": "bkl",
+      "raw_conf": 0.4227,
+      "dullrazor_always": "nv",
+      "always_conf": 0.5902,
+      "dullrazor_conditional": "nv",
+      "cond_conf": 0.5902,
+      "dullrazor_bandpass": "bkl",
+      "bp_conf": 0.4227
+    },
+    {
+      "image_id": "synth_lesion_03",
+      "level": "moderate",
+      "ref": "nv",
+      "raw": "bkl",
+      "raw_conf": 0.6195,
+      "dullrazor_always": "bkl",
+      "always_conf": 0.474,
+      "dullrazor_conditional": "bkl",
+      "cond_conf": 0.474,
+      "dullrazor_bandpass": "bkl",
+      "bp_conf": 0.474
+    },
+    {
+      "image_id": "synth_lesion_03",
+      "level": "heavy",
+      "ref": "nv",
+      "raw": "bkl",
+      "raw_conf": 0.5103,
+      "dullrazor_always": "bkl",
+      "always_conf": 0.952,
+      "dullrazor_conditional": "bkl",
+      "cond_conf": 0.952,
+      "dullrazor_bandpass": "bkl",
+      "bp_conf": 0.5103
+    },
+    {
+      "image_id": "synth_lesion_04",
+      "level": "moderate",
+      "ref": "bkl",
+      "raw": "nv",
+      "raw_conf": 0.5687,
+      "dullrazor_always": "nv",
+      "always_conf": 0.4803,
+      "dullrazor_conditional": "nv",
+      "cond_conf": 0.4803,
+      "dullrazor_bandpass": "nv",
+      "bp_conf": 0.4803
+    },
+    {
+      "image_id": "synth_lesion_04",
+      "level": "heavy",
+      "ref": "bkl",
+      "raw": "nv",
+      "raw_conf": 0.8432,
+      "dullrazor_always": "nv",
+      "always_conf": 0.5833,
+      "dullrazor_conditional": "nv",
+      "cond_conf": 0.5833,
+      "dullrazor_bandpass": "nv",
+      "bp_conf": 0.8432
+    },
+    {
+      "image_id": "synth_lesion_05",
+      "level": "moderate",
+      "ref": "bkl",
+      "raw": "df",
+      "raw_conf": 0.8808,
+      "dullrazor_always": "nv",
+      "always_conf": 0.7552,
+      "dullrazor_conditional": "nv",
+      "cond_conf": 0.7552,
+      "dullrazor_bandpass": "nv",
+      "bp_conf": 0.7552
+    },
+    {
+      "image_id": "synth_lesion_05",
+      "level": "heavy",
+      "ref": "bkl",
+      "raw": "bkl",
+      "raw_conf": 0.6833,
+      "dullrazor_always": "nv",
+      "always_conf": 0.7681,
+      "dullrazor_conditional": "nv",
+      "cond_conf": 0.7681,
+      "dullrazor_bandpass": "bkl",
+      "bp_conf": 0.6833
+    },
+    {
+      "image_id": "synth_lesion_09",
+      "level": "moderate",
+      "ref": "bkl",
+      "raw": "nv",
+      "raw_conf": 0.8168,
+      "dullrazor_always": "bkl",
+      "always_conf": 0.901,
+      "dullrazor_conditional": "bkl",
+      "cond_conf": 0.901,
+      "dullrazor_bandpass": "bkl",
+      "bp_conf": 0.901
+    },
+    {
+      "image_id": "synth_lesion_09",
+      "level": "heavy",
+      "ref": "bkl",
+      "raw": "bkl",
+      "raw_conf": 0.9276,
+      "dullrazor_always": "mel",
+      "always_conf": 0.614,
+      "dullrazor_conditional": "mel",
+      "cond_conf": 0.614,
+      "dullrazor_bandpass": "bkl",
+      "bp_conf": 0.9276
+    },
+    {
+      "image_id": "synth_lesion_11",
+      "level": "moderate",
+      "ref": "bkl",
+      "raw": "nv",
+      "raw_conf": 0.6622,
+      "dullrazor_always": "nv",
+      "always_conf": 0.782,
+      "dullrazor_conditional": "nv",
+      "cond_conf": 0.782,
+      "dullrazor_bandpass": "nv",
+      "bp_conf": 0.782
+    },
+    {
+      "image_id": "synth_lesion_11",
+      "level": "heavy",
+      "ref": "bkl",
+      "raw": "mel",
+      "raw_conf": 0.5186,
+      "dullrazor_always": "bkl",
+      "always_conf": 0.6246,
+      "dullrazor_conditional": "bkl",
+      "cond_conf": 0.6246,
+      "dullrazor_bandpass": "mel",
+      "bp_conf": 0.5186
+    },
+    {
+      "image_id": "synth_lesion_12",
+      "level": "moderate",
+      "ref": "bkl",
+      "raw": "nv",
+      "raw_conf": 0.6863,
+      "dullrazor_always": "bkl",
+      "always_conf": 0.543,
+      "dullrazor_conditional": "bkl",
+      "cond_conf": 0.543,
+      "dullrazor_bandpass": "bkl",
+      "bp_conf": 0.543
+    },
+    {
+      "image_id": "synth_lesion_12",
+      "level": "heavy",
+      "ref": "bkl",
+      "raw": "nv",
+      "raw_conf": 0.5448,
+      "dullrazor_always": "nv",
+      "always_conf": 0.9,
+      "dullrazor_conditional": "nv",
+      "cond_conf": 0.9,
+      "dullrazor_bandpass": "nv",
+      "bp_conf": 0.5448
+    }
+  ]
+}

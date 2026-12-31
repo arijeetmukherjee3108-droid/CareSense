@@ -436,6 +436,7 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
       await prefs.setString(DoseLogService.storageKey, jsonEncode(_doseLogs));
       DoseLogService.changesTick.value++;
     }
+    SyncService.syncCompletedTick.value++;
     try {
       if (removed is Map) {
         await NotificationService().cancelMedicationAlarms(removed);

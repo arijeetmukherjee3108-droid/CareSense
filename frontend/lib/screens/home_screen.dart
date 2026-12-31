@@ -367,6 +367,7 @@ class _HomeScreenState extends State<HomeScreen> {
   int _pendingDosesCount = 0;
   int _chatRequestToken = 0;
   int _chatRefreshToken = 0;
+  int _profileRefreshToken = 0;
   bool _chatMedsDirty = false;
   int _medFocusRequestId = 0;
   MedFocusTarget? _medFocusTarget;
@@ -489,6 +490,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_isProgrammaticJump) return;
     if (_selectedIndex != index) {
       HapticFeedback.selectionClick();
+      if (index == 3) _profileRefreshToken++;
       setState(() => _selectedIndex = index);
     }
     _maybeRefreshChatIfDirty(index);
@@ -499,6 +501,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final changed = _selectedIndex != index;
     if (changed) {
       HapticFeedback.selectionClick();
+      if (index == 3) _profileRefreshToken++;
       setState(() => _selectedIndex = index);
     }
     _animateToTab(index);
@@ -601,7 +604,10 @@ class _HomeScreenState extends State<HomeScreen> {
       _KeepAliveTab(
         pageController: _pageController,
         pageIndex: 3,
-        child: const ProfileScreen(),
+        child: ProfileScreen(
+          onOpenMeds: () => _openMeds(),
+          refreshToken: _profileRefreshToken,
+        ),
       ),
     ];
 

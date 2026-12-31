@@ -231,6 +231,39 @@ class SyncService {
     return out;
   }
 
+  static const String pendingDeletedMedsKey = 'pending_deleted_med_ids';
+
+  /// Pure helper filtering out locally deleted IDs waiting for cloud deletion.
+  static List<dynamic> filterDeletedMedicationIds(
+    List<dynamic> cloudMeds,
+    Set<String> pendingDeletedIds,
+  ) {
+    if (pendingDeletedIds.isEmpty) return cloudMeds;
+    return cloudMeds.where((raw) {
+      if (raw is! Map) return true;
+      final id = raw['id']?.toString().trim() ?? '';
+      return !pendingDeletedIds.contains(id);
+    }).toList();
+  }
+
+  static Future<Set<String>> _loadPendingDeletedMedIds(
+    SharedPreferences prefs,
+  ) async {
+    final list = prefs.getStringList(pendingDeletedMedsKey) ?? const [];
+    return list.where((id) => id.trim().isNotEmpty).toSet();
+  }
+
+  static Future<void> _savePendingDeletedMedIds(
+    SharedPreferences prefs,
+    Set<String> ids,
+  ) async {
+    if (ids.isEmpty) {
+      await prefs.remove(pendingDeletedMedsKey);
+    } else {
+      await prefs.setStringList(pendingDeletedMedsKey, ids.toList());
+    }
+  }
+
   /// Pure merge helper for medications.
   static List<Map<String, dynamic>> mergeMedications(
     List<dynamic> localMeds,
@@ -677,6 +710,27 @@ class SyncService {
         await prefs.setString('saved_medications', jsonEncode(localMeds));
       }
 
+      // 1b. Flush queued offline medication deletions before pulling GET /meds
+      // so deleted items are never resurrected as ghost rows during sync.
+      final pendingDeletedIds = await _loadPendingDeletedMedIds(prefs);
+      if (pendingDeletedIds.isNotEmpty) {
+        final flushedIds = <String>{};
+        for (final medId in pendingDeletedIds.toList()) {
+          final delResp = await _authorizedRequest(
+            method: 'DELETE',
+            url: '${ApiConstants.medsEndpoint}/$medId',
+          );
+          if (delResp != null &&
+              (delResp.statusCode == 200 || delResp.statusCode == 404)) {
+            flushedIds.add(medId);
+          } else {
+            hadNetworkFailure = true;
+          }
+        }
+        pendingDeletedIds.removeAll(flushedIds);
+        await _savePendingDeletedMedIds(prefs, pendingDeletedIds);
+      }
+
       // 2. Push local medications to backend.
       if (localMeds.isNotEmpty) {
         final medPayloads = localMeds.map((m) {
@@ -765,8 +819,10 @@ class SyncService {
         hadNetworkFailure = true;
       }
 
+      final filteredCloudMeds =
+          filterDeletedMedicationIds(cloudMeds, pendingDeletedIds);
       final int previousMedCount = localMeds.length;
-      final mergedMeds = mergeMedications(localMeds, cloudMeds);
+      final mergedMeds = mergeMedications(localMeds, filteredCloudMeds);
       await prefs.setString('saved_medications', jsonEncode(mergedMeds));
 
       if (mergedMeds.length > previousMedCount) {
@@ -840,18 +896,31 @@ class SyncService {
   }
 
   /// Best-effort remote deletion when removing a medication locally.
+  /// Records a local tombstone first so an offline delete is never resurrected
+  /// by the next `GET /meds` sync before the server confirms deletion.
   static Future<void> deleteMedicationRemote(String medId) async {
+    final trimmed = medId.trim();
+    if (trimmed.isEmpty) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    final pendingDeletedIds = await _loadPendingDeletedMedIds(prefs);
+    pendingDeletedIds.add(trimmed);
+    await _savePendingDeletedMedIds(prefs, pendingDeletedIds);
+
     try {
       final resp = await _authorizedRequest(
         method: 'DELETE',
-        url: '${ApiConstants.medsEndpoint}/$medId',
+        url: '${ApiConstants.medsEndpoint}/$trimmed',
       );
-      if (resp != null && resp.statusCode != 200 && resp.statusCode != 404) {
+      if (resp != null && (resp.statusCode == 200 || resp.statusCode == 404)) {
+        pendingDeletedIds.remove(trimmed);
+        await _savePendingDeletedMedIds(prefs, pendingDeletedIds);
+      } else if (resp != null) {
         debugPrint(
-            '[Sync] Remote delete failed for $medId: HTTP ${resp.statusCode}');
+            '[Sync] Remote delete failed for $trimmed: HTTP ${resp.statusCode}');
       }
     } catch (e) {
-      debugPrint('[Sync] Remote delete error for $medId: $e');
+      debugPrint('[Sync] Remote delete error for $trimmed: $e');
     }
   }
 
@@ -888,7 +957,15 @@ class SyncService {
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('saved_medications');
+    await prefs.remove(pendingDeletedMedsKey);
     await prefs.remove(DoseLogService.storageKey);
+    await prefs.remove('screening_history');
+    await prefs.remove('saved_prescriptions');
+    for (final key in prefs.getKeys().toList()) {
+      if (key.startsWith('profile_') || key.startsWith('user_')) {
+        await prefs.remove(key);
+      }
+    }
     syncCompletedTick.value++;
   }
 }

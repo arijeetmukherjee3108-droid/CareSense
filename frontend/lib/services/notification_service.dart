@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:frontend/services/dose_log_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 
@@ -579,7 +580,32 @@ class NotificationService {
     }
   }
 
+  static const String remindersEnabledKey = 'medication_reminders_enabled';
+
+  static Future<bool> areRemindersEnabled() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(remindersEnabledKey) ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<void> cancelAllReminders() async {
+    try {
+      await flutterLocalNotificationsPlugin.cancelAll();
+    } catch (e) {
+      debugPrint('Failed to cancel medication reminders: $e');
+    }
+  }
+
   Future<void> scheduleMedicationReminders(List<dynamic> medicines) async {
+    if (!await areRemindersEnabled()) {
+      await cancelAllReminders();
+      debugPrint('Medication reminders paused by user preference; skipping schedule.');
+      return;
+    }
+
     if (!_initialized) {
       await init();
     } else {

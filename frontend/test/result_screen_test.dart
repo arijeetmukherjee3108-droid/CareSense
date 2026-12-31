@@ -109,5 +109,88 @@ void main() {
     expect(find.text('Original'), findsNothing);
     expect(find.text('Tap to zoom'), findsOneWidget);
     expect(find.text('What Dermatologists Check'), findsNothing);
+    // Clean scan hides both heavy-occlusion warning banner and filter caption
+    expect(find.byIcon(Icons.photo_camera_outlined), findsNothing);
+    expect(
+      find.text(
+        'Hair-artifact filter applied for analysis; original photo preserved.',
+      ),
+      findsNothing,
+    );
+  });
+
+  testWidgets(
+      'moderate hair scan shows muted hair-filter caption without warning banner',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ResultScreen(
+          prediction: 'bkl',
+          confidence: 0.78,
+          riskTier: 'Low/Moderate',
+          message: 'Experimental screening support only.',
+          heatmapBase64: base64Encode(_kTinyPng),
+          originalImageBytes: _kTinyPng,
+          hairRatio: 0.089,
+          occlusionZone: 'moderate',
+          hairRemovalApplied: true,
+          qualityWarning: null,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(
+      find.text(
+        'Hair-artifact filter applied for analysis; original photo preserved.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.photo_camera_outlined), findsNothing);
+  });
+
+  testWidgets(
+      'heavy occlusion scan displays retake warning banner without filter caption',
+      (tester) async {
+    const warning =
+        'Heavy hair occlusion detected — consider retaking or cropping closer to the skin spot for clearer analysis.';
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ResultScreen(
+          prediction: 'nv',
+          confidence: 0.62,
+          riskTier: 'Low/Moderate',
+          message: 'Experimental screening support only.',
+          heatmapBase64: base64Encode(_kTinyPng),
+          originalImageBytes: _kTinyPng,
+          hairRatio: 0.2321,
+          occlusionZone: 'heavy_occlusion',
+          hairRemovalApplied: false,
+          qualityWarning: warning,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text(warning), findsOneWidget);
+    expect(find.byIcon(Icons.photo_camera_outlined), findsOneWidget);
+    expect(
+      find.text(
+        'Hair-artifact filter applied for analysis; original photo preserved.',
+      ),
+      findsNothing,
+    );
   });
 }

@@ -23,6 +23,8 @@ void main() async {
   await NotificationService().init();
   await ApiConstants.init();
   final prefs = await SharedPreferences.getInstance();
+  final isDarkMode = prefs.getBool('is_dark_mode') ?? false;
+  themeNotifier.value = isDarkMode ? ThemeMode.dark : ThemeMode.light;
   final isLoggedIn = prefs.getBool('is_logged_in') ?? false;
   final isOnboarded = await SyncService.isProfileCompletedLocally();
   SyncService.startAutoSync();
@@ -42,7 +44,7 @@ class CareSenseApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: themeNotifier,
-      builder: (_, ThemeMode currentMode, __) {
+      builder: (_, ThemeMode currentMode, _) {
         return MaterialApp(
           title: 'CareSense',
           theme: AppTheme.lightTheme,

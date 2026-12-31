@@ -697,6 +697,7 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
         'saved_prescriptions',
         jsonEncode(existingPrescriptions),
       );
+      SyncService.syncCompletedTick.value++;
 
       try {
         await NotificationService().scheduleMedicationReminders(existingMeds);

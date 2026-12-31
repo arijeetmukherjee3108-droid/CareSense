@@ -119,6 +119,17 @@ void main() {
       expect(out[0]['id'], '00000000-0000-4000-8000-000000000001');
       expect(out[1]['id'], '33333333-3333-4333-8333-333333333333');
     });
+
+    test('filterDeletedMedicationIds hides pending offline deletions', () {
+      final cloud = [
+        {'id': 'keep-1', 'name': 'Vitamin D3'},
+        {'id': 'del-1', 'name': 'DeletedMed'},
+      ];
+      final filtered =
+          SyncService.filterDeletedMedicationIds(cloud, {'del-1'});
+      expect(filtered.length, 1);
+      expect((filtered.first as Map)['id'], 'keep-1');
+    });
   });
 
   group('SyncService queued follow-up sync', () {

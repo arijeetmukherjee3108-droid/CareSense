@@ -181,7 +181,9 @@ class TestPhase4API(unittest.TestCase):
         self.assertEqual(self.client.delete("/meds/shared-med-id").status_code, 404)
 
     def test_delete_user_data_only_deletes_current_user(self):
-        self._as_user("user_a")
+        self._as_user("user_a", "a@example.com")
+        self.client.post("/users/sync", json={"full_name": "User A", "auth_provider": "password"})
+        self.client.put("/users/profile", json={"biological_sex": "Male", "profile_completed": True})
         self.client.post("/meds/sync", json=[{"id": "ma", "name": "A", "schedule_type": "daily"}])
         self.client.post(
             "/dose-logs/sync",
@@ -197,7 +199,8 @@ class TestPhase4API(unittest.TestCase):
             ],
         )
 
-        self._as_user("user_b")
+        self._as_user("user_b", "b@example.com")
+        self.client.post("/users/sync", json={"full_name": "User B", "auth_provider": "password"})
         self.client.post("/meds/sync", json=[{"id": "mb", "name": "B", "schedule_type": "daily"}])
         self.client.post(
             "/dose-logs/sync",
@@ -214,18 +217,21 @@ class TestPhase4API(unittest.TestCase):
         )
 
         # Delete user_a's data
-        self._as_user("user_a")
+        self._as_user("user_a", "a@example.com")
         del_resp = self.client.delete("/user/data")
         self.assertEqual(del_resp.status_code, 200)
         self.assertEqual(del_resp.json()["deleted_medications"], 1)
         self.assertEqual(del_resp.json()["deleted_dose_logs"], 1)
+        self.assertEqual(del_resp.json()["deleted_user_profile"], 1)
         self.assertEqual(self.client.get("/meds").json()["medications"], [])
         self.assertEqual(self.client.get("/dose-logs").json()["dose_logs"], [])
+        self.assertEqual(self.client.get("/users/me").status_code, 404)
 
         # Confirm user_b's data is untouched
-        self._as_user("user_b")
+        self._as_user("user_b", "b@example.com")
         self.assertEqual(len(self.client.get("/meds").json()["medications"]), 1)
         self.assertEqual(len(self.client.get("/dose-logs").json()["dose_logs"]), 1)
+        self.assertEqual(self.client.get("/users/me").status_code, 200)
 
     def test_skin_endpoint_returns_503_when_disabled(self):
         for path in ("/screening/predict", "/predict"):
@@ -257,6 +263,46 @@ class TestPhase4API(unittest.TestCase):
                 )
                 self.assertEqual(resp.status_code, 503)
                 self.assertEqual(resp.json()["code"], "SCREENING_DISABLED")
+
+    def test_screening_predict_includes_bandpass_gate_fields(self):
+        import io
+        import numpy as np
+        from PIL import Image
+        from unittest.mock import MagicMock
+
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 64), color=(210, 175, 148)).save(buf, format="JPEG")
+        img_bytes = buf.getvalue()
+
+        fake_probs = np.array([[0.05, 0.05, 0.10, 0.05, 0.10, 0.60, 0.05]], dtype=np.float32)
+        fake_tensor = MagicMock()
+        fake_tensor.numpy.return_value = fake_probs
+        fake_model = MagicMock(return_value=fake_tensor)
+        fake_cam = np.zeros((7, 7), dtype=np.float32)
+
+        with patch.object(skin, "is_skin_screening_available", return_value=True), \
+             patch.object(skin, "_get_model", return_value=fake_model), \
+             patch("src.gradcam.make_gradcam_heatmap", return_value=fake_cam):
+            resp = self.client.post(
+                "/screening/predict",
+                files={"file": ("spot.jpg", img_bytes, "image/jpeg")},
+                data={"age": 32, "sex": "female", "localization": "back"},
+            )
+
+        self.assertEqual(resp.status_code, 200, msg=resp.text)
+        body = resp.json()
+        # Original contract preserved
+        for key in ("prediction", "confidence", "risk_tier", "message", "heatmap_base64"):
+            self.assertIn(key, body)
+        self.assertEqual(body["prediction"], "nv")
+        # New optional band-pass gate fields present
+        self.assertIn("hair_ratio", body)
+        self.assertIn("occlusion_zone", body)
+        self.assertIn("hair_removal_applied", body)
+        self.assertIn("quality_warning", body)
+        self.assertEqual(body["occlusion_zone"], "clean")
+        self.assertFalse(body["hair_removal_applied"])
+        self.assertIsNone(body["quality_warning"])
 
     def test_skin_module_does_not_import_tensorflow_at_startup(self):
         import subprocess

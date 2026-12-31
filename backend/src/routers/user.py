@@ -191,7 +191,7 @@ def delete_user_data(
     current_user: AuthenticatedUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Permanently delete all dose logs and medications for the authenticated user."""
+    """Permanently delete all dose logs, medications, and profile data for the authenticated user."""
     try:
         deleted_dose_logs = (
             db.query(DoseLogDB)
@@ -203,6 +203,11 @@ def delete_user_data(
             .filter(MedicationDB.user_id == current_user.uid)
             .delete(synchronize_session=False)
         )
+        deleted_users = (
+            db.query(UserDB)
+            .filter(UserDB.uid == current_user.uid)
+            .delete(synchronize_session=False)
+        )
         db.commit()
     except Exception:
         db.rollback()
@@ -212,4 +217,5 @@ def delete_user_data(
         "status": "deleted",
         "deleted_medications": deleted_medications,
         "deleted_dose_logs": deleted_dose_logs,
+        "deleted_user_profile": deleted_users,
     }

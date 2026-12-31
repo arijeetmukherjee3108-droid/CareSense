@@ -1,8 +1,14 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 class ApiConstants {
-  static String baseUrl = 'http://172.70.99.232:8000';
-  
+  /// Override at compile time via `--dart-define=API_BASE_URL=https://...`
+  static const String defaultBaseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'http://127.0.0.1:8000',
+  );
+
+  static String baseUrl = defaultBaseUrl;
+
   static String get predictEndpoint => '$baseUrl/screening/predict';
   static String get extractMedsEndpoint => '$baseUrl/meds/extract';
   static String get medsEndpoint => '$baseUrl/meds';
@@ -17,15 +23,16 @@ class ApiConstants {
 
   static Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
-    baseUrl = prefs.getString('custom_backend_url') ?? 'http://172.70.99.232:8000';
+    baseUrl = prefs.getString('custom_backend_url') ?? defaultBaseUrl;
   }
 
   static Future<void> updateBaseUrl(String newUrl) async {
-    if (newUrl.endsWith('/')) {
-      newUrl = newUrl.substring(0, newUrl.length - 1);
+    var trimmed = newUrl.trim();
+    if (trimmed.endsWith('/')) {
+      trimmed = trimmed.substring(0, trimmed.length - 1);
     }
-    baseUrl = newUrl;
+    baseUrl = trimmed;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('custom_backend_url', newUrl);
+    await prefs.setString('custom_backend_url', trimmed);
   }
 }

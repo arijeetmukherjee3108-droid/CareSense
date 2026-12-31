@@ -43,6 +43,10 @@ class ResultScreen extends StatefulWidget {
   final int? age;
   final String? gender;
   final String? localization;
+  final double? hairRatio;
+  final String? occlusionZone;
+  final bool hairRemovalApplied;
+  final String? qualityWarning;
 
   const ResultScreen({
     super.key,
@@ -56,6 +60,10 @@ class ResultScreen extends StatefulWidget {
     this.age,
     this.gender,
     this.localization,
+    this.hairRatio,
+    this.occlusionZone,
+    this.hairRemovalApplied = false,
+    this.qualityWarning,
   });
 
   @override
@@ -314,6 +322,47 @@ class _ResultScreenState extends State<ResultScreen>
                   ),
                 ),
               ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  bool get _hasQualityWarning =>
+      widget.qualityWarning != null && widget.qualityWarning!.trim().isNotEmpty;
+
+  Widget _buildQualityWarningBanner() {
+    if (!_hasQualityWarning) return const SizedBox.shrink();
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFDF6E7),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE7D3A8)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 1),
+            child: Icon(
+              Icons.photo_camera_outlined,
+              size: 16,
+              color: Color(0xFF9A6A1F),
+            ),
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              widget.qualityWarning!.trim(),
+              style: const TextStyle(
+                fontSize: 12.5,
+                height: 1.35,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF5D4316),
+              ),
             ),
           ),
         ],
@@ -952,6 +1001,18 @@ class _ResultScreenState extends State<ResultScreen>
                 ),
               ],
             ),
+            if (widget.hairRemovalApplied) ...[
+              const SizedBox(height: 10),
+              Text(
+                'Hair-artifact filter applied for analysis; original photo preserved.',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  height: 1.3,
+                  fontWeight: FontWeight.w500,
+                  color: _p.inkMuted,
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -1135,15 +1196,22 @@ class _ResultScreenState extends State<ResultScreen>
                       index: 0,
                       child: _buildResearchNotice(),
                     ),
+                    if (_hasQualityWarning) ...[
+                      const SizedBox(height: 12),
+                      _buildStaggeredBlock(
+                        index: 1,
+                        child: _buildQualityWarningBanner(),
+                      ),
+                    ],
                     const SizedBox(height: 14),
                     _buildStaggeredBlock(
-                      index: 1,
+                      index: _hasQualityWarning ? 2 : 1,
                       child: _buildHeroCard(verdict, displayName, plainLabel),
                     ),
                     if (_hasHeatmap) ...[
                       const SizedBox(height: 14),
                       _buildStaggeredBlock(
-                        index: 2,
+                        index: _hasQualityWarning ? 3 : 2,
                         child: _buildGradCamCard(),
                       ),
                     ],
