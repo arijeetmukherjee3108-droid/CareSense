@@ -614,9 +614,11 @@ class NotificationService {
     } catch (_) {}
   }
 
-  /// Schedules with `exactAllowWhileIdle` only when OS permits exact alarms;
-  /// otherwise falls back directly to `inexactAllowWhileIdle` so reminders
-  /// never fail unnecessarily on Android 12–15 devices.
+  /// Schedules with 3-tier Android fallback so reminders work out of the box
+  /// across release APKs without manual Settings changes:
+  ///   1) `AndroidScheduleMode.alarmClock`
+  ///   2) `AndroidScheduleMode.exactAllowWhileIdle`
+  ///   3) `AndroidScheduleMode.inexactAllowWhileIdle`
   static Future<bool> _zonedScheduleWithFallback({
     required FlutterLocalNotificationsPlugin plugin,
     required int id,
@@ -626,18 +628,26 @@ class NotificationService {
     required NotificationDetails details,
     required String payload,
   }) async {
-    bool useExact = false;
+    bool canExact = false;
     try {
       final androidPlugin = plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
       if (androidPlugin != null) {
-        useExact = await androidPlugin.canScheduleExactNotifications() ?? false;
+        canExact = await androidPlugin.canScheduleExactNotifications() ?? false;
       }
     } catch (_) {
-      useExact = false;
+      canExact = false;
     }
 
-    if (useExact) {
+    final modes = <AndroidScheduleMode>[
+      if (canExact) ...[
+        AndroidScheduleMode.alarmClock,
+        AndroidScheduleMode.exactAllowWhileIdle,
+      ],
+      AndroidScheduleMode.inexactAllowWhileIdle,
+    ];
+
+    for (final mode in modes) {
       try {
         await plugin.zonedSchedule(
           id,
@@ -646,35 +656,18 @@ class NotificationService {
           scheduledDate,
           details,
           payload: payload,
-          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+          androidScheduleMode: mode,
           uiLocalNotificationDateInterpretation:
               UILocalNotificationDateInterpretation.absoluteTime,
         );
         return true;
-      } catch (exactError) {
+      } catch (e) {
         debugPrint(
-          'Exact alarm scheduling failed ($exactError); falling back to inexactAllowWhileIdle',
+          'Notification scheduling with $mode failed ($e); trying next fallback.',
         );
       }
     }
-
-    try {
-      await plugin.zonedSchedule(
-        id,
-        title,
-        body,
-        scheduledDate,
-        details,
-        payload: payload,
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
-      );
-      return true;
-    } catch (inexactError) {
-      debugPrint('Inexact alarm scheduling also failed: $inexactError');
-      return false;
-    }
+    return false;
   }
 
   Future<void> cancelMedicationAlarms(Map rawMed) async {
