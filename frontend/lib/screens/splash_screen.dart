@@ -176,6 +176,25 @@ class _SplashScreenState extends State<SplashScreen>
     super.dispose();
   }
 
+  Widget _buildWatermark(double size) {
+    return Transform.rotate(
+      angle: -0.28,
+      child: Opacity(
+        opacity: 0.055,
+        child: CustomPaint(
+          size: Size(size, size),
+          painter: const _CareSenseEmblemPainter(
+            strokeColor: _coralPrimary,
+            fillColor: _blushAura,
+            sparkColor: _coralPrimary,
+            pulseProgress: 1.0,
+            isWatermark: true,
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -187,26 +206,49 @@ class _SplashScreenState extends State<SplashScreen>
       child: Scaffold(
         backgroundColor: _bgWhite,
         body: Stack(
+          clipBehavior: Clip.hardEdge,
           children: [
-            // Signature oversized faint watermark tucked off bottom-left
-            Positioned(
-              left: -88,
-              bottom: -96,
+            // Balanced low-opacity edge watermark pattern behind foreground content
+            Positioned.fill(
               child: IgnorePointer(
-                child: Transform.rotate(
-                  angle: -0.28,
-                  child: Opacity(
-                    opacity: 0.055,
-                    child: CustomPaint(
-                      size: const Size(310, 310),
-                      painter: const _CareSenseEmblemPainter(
-                        strokeColor: _coralPrimary,
-                        fillColor: _blushAura,
-                        sparkColor: _coralPrimary,
-                        pulseProgress: 1.0,
-                        isWatermark: true,
-                      ),
-                    ),
+                child: ClipRect(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final w = constraints.maxWidth;
+                      final h = constraints.maxHeight;
+                      final topLeftSize = (w * 0.48).clamp(165.0, 210.0);
+                      final upperRightSize = (w * 0.52).clamp(180.0, 225.0);
+                      final lowerRightSize = (w * 0.44).clamp(155.0, 195.0);
+                      return Stack(
+                        clipBehavior: Clip.hardEdge,
+                        children: [
+                          // Original signature watermark tucked off bottom-left
+                          Positioned(
+                            left: -88,
+                            bottom: -96,
+                            child: _buildWatermark(310),
+                          ),
+                          // Top-left accent watermark bleeding off left/top edge
+                          Positioned(
+                            left: -topLeftSize * 0.38,
+                            top: -topLeftSize * 0.24,
+                            child: _buildWatermark(topLeftSize),
+                          ),
+                          // Upper-right watermark above the center wordmark
+                          Positioned(
+                            right: -upperRightSize * 0.40,
+                            top: h * 0.13,
+                            child: _buildWatermark(upperRightSize),
+                          ),
+                          // Lower-right watermark below tagline & above progress bar
+                          Positioned(
+                            right: -lowerRightSize * 0.38,
+                            bottom: h * 0.15,
+                            child: _buildWatermark(lowerRightSize),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ),
               ),
