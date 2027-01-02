@@ -45,6 +45,7 @@ class AIFirstAidScreen extends StatefulWidget {
   final http.Client? httpClient;
   final GlobalKey? filterBarKey;
   final GlobalKey? chatInputKey;
+  final GlobalKey? myMedsToggleKey;
 
   const AIFirstAidScreen({
     super.key,
@@ -57,6 +58,7 @@ class AIFirstAidScreen extends StatefulWidget {
     this.httpClient,
     this.filterBarKey,
     this.chatInputKey,
+    this.myMedsToggleKey,
   });
 
   @override
@@ -1342,6 +1344,7 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
                       pressedScale: 0.95,
                       onTap: _toggleMedsContext,
                       child: AnimatedContainer(
+                        key: widget.myMedsToggleKey,
                         duration: const Duration(milliseconds: 180),
                         curve: Curves.easeOutCubic,
                         height: 30,

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:frontend/core/app_routes.dart';
 import 'package:frontend/core/home_palette.dart';
+import 'package:frontend/widgets/app_walkthrough_overlay.dart';
 import 'package:frontend/widgets/squishy_card.dart';
 
 import 'ai_first_aid_screen.dart';
@@ -96,6 +97,12 @@ class _ResultScreenState extends State<ResultScreen>
   bool _userDraggedSplit = false;
   bool _didStartAnimations = false;
 
+  // Contextual first-visit walkthrough keys & controller.
+  final GlobalKey _wkVerdictKey = GlobalKey();
+  final GlobalKey _wkGradCamKey = GlobalKey();
+  final GlobalKey _wkAskAiKey = GlobalKey();
+  late final AppWalkthroughController _walkthroughController;
+
   bool get _reduceMotion =>
       MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
@@ -107,6 +114,12 @@ class _ResultScreenState extends State<ResultScreen>
   @override
   void initState() {
     super.initState();
+    _walkthroughController = AppWalkthroughController(
+      contextProvider: () => context,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _maybeStartPageWalkthrough();
+    });
 
     _heatmapBytes = _decodeBase64Safe(widget.heatmapBase64);
     _originalBytes = _loadOriginalBytes();
@@ -154,8 +167,49 @@ class _ResultScreenState extends State<ResultScreen>
     }
   }
 
+  Future<void> _maybeStartPageWalkthrough() async {
+    final userId = await WalkthroughService.currentUserId();
+    final shouldShow = await WalkthroughService.shouldShowForTab(
+      'result',
+      userId: userId,
+    );
+    if (!shouldShow || !mounted) return;
+    await Future<void>.delayed(const Duration(milliseconds: 260));
+    if (!mounted) return;
+    await _walkthroughController.startTabTour(
+      userId: userId,
+      tabKey: 'result',
+      tabLabel: 'Result',
+      steps: [
+        WalkthroughStep(
+          targetKey: _wkVerdictKey,
+          title: 'Confidence & Risk Summary',
+          description:
+              'Informational screening result — not a medical diagnosis.',
+          borderRadius: 18,
+        ),
+        WalkthroughStep(
+          targetKey: _wkGradCamKey,
+          isAvailable: () => _hasHeatmap,
+          title: 'AI Attention Map',
+          description:
+              'Drag the slider or switch between Split, Heatmap, and Original.',
+          borderRadius: 18,
+        ),
+        WalkthroughStep(
+          targetKey: _wkAskAiKey,
+          title: 'Ask AI About Result',
+          description:
+              'Jump straight to Dermatology AI chat with this result attached.',
+          borderRadius: 14,
+        ),
+      ],
+    );
+  }
+
   @override
   void dispose() {
+    _walkthroughController.dispose();
     _entranceController.dispose();
     _nudgeController.dispose();
     super.dispose();
@@ -1185,6 +1239,7 @@ class _ResultScreenState extends State<ResultScreen>
               Expanded(
                 flex: 7,
                 child: SquishyCard(
+                  key: _wkAskAiKey,
                   pressedScale: 0.97,
                   lightHaptic: true,
                   onTap: () => _openAiChat(displayName, isDark),
@@ -1290,18 +1345,24 @@ class _ResultScreenState extends State<ResultScreen>
                     const SizedBox(height: 14),
                     _buildStaggeredBlock(
                       index: _hasQualityWarning ? 2 : 1,
-                      child: _buildHeroCard(
-                        verdict,
-                        displayName,
-                        plainLabel,
-                        isDark,
+                      child: KeyedSubtree(
+                        key: _wkVerdictKey,
+                        child: _buildHeroCard(
+                          verdict,
+                          displayName,
+                          plainLabel,
+                          isDark,
+                        ),
                       ),
                     ),
                     if (_hasHeatmap) ...[
                       const SizedBox(height: 14),
                       _buildStaggeredBlock(
                         index: _hasQualityWarning ? 3 : 2,
-                        child: _buildGradCamCard(isDark),
+                        child: KeyedSubtree(
+                          key: _wkGradCamKey,
+                          child: _buildGradCamCard(isDark),
+                        ),
                       ),
                     ],
                   ],

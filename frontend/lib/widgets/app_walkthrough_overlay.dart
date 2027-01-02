@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show lerpDouble;
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -7,9 +8,18 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Centralized user identity + SharedPreferences persistence for CareSense's
-/// progressive per-user, per-tab walkthrough (`home`, `meds`, `chat`, `profile`).
+/// progressive per-user, per-tab walkthrough (`home`, `meds`, `chat`, `profile`)
+/// and dedicated per-page contextual tours (`screening`, `prescription`, `result`).
 class WalkthroughService {
-  static const List<String> allTabKeys = ['home', 'meds', 'chat', 'profile'];
+  static const List<String> allTabKeys = [
+    'home',
+    'meds',
+    'chat',
+    'profile',
+    'screening',
+    'prescription',
+    'result',
+  ];
   static const List<String> _savedEmailKeys = [
     'user_email',
     'saved_email',
@@ -123,19 +133,61 @@ class WalkthroughPrefs {
       WalkthroughService.resetForReplay(userId);
 }
 
-/// Immutable definition of one spotlight step inside a single tab's mini-tour.
+/// Immutable definition of one spotlight step inside a walkthrough tour.
+///
+/// Supports either a static [targetKey], a priority list of [candidateKeys]
+/// (first mounted `RenderBox` with non-zero size wins), or a dynamic
+/// [resolveKey] callback evaluated right when the step becomes active.
+/// Set [isAvailable] to skip conditional steps cleanly when absent.
 class WalkthroughStep {
-  final GlobalKey targetKey;
+  final GlobalKey? targetKey;
+  final List<GlobalKey>? candidateKeys;
+  final GlobalKey? Function()? resolveKey;
+  final bool Function()? isAvailable;
   final String title;
   final String description;
   final double borderRadius;
 
   const WalkthroughStep({
-    required this.targetKey,
+    this.targetKey,
+    this.candidateKeys,
+    this.resolveKey,
+    this.isAvailable,
     required this.title,
     required this.description,
     this.borderRadius = 18.0,
   });
+
+  /// Returns `true` if [key] points to a mounted [RenderBox] with non-zero size.
+  static bool isKeyMountedWithSize(GlobalKey? key) {
+    if (key == null) return false;
+    final ctx = key.currentContext;
+    if (ctx == null || !ctx.mounted) return false;
+    try {
+      final obj = ctx.findRenderObject();
+      return obj is RenderBox &&
+          obj.hasSize &&
+          obj.size.width > 0 &&
+          obj.size.height > 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Resolves the live target key for this step right before measurement.
+  GlobalKey? resolveMountedKey() {
+    if (resolveKey != null) {
+      final resolved = resolveKey!();
+      if (isKeyMountedWithSize(resolved)) return resolved;
+    }
+    if (candidateKeys != null) {
+      for (final candidate in candidateKeys!) {
+        if (isKeyMountedWithSize(candidate)) return candidate;
+      }
+    }
+    if (isKeyMountedWithSize(targetKey)) return targetKey;
+    return targetKey ?? candidateKeys?.firstOrNull;
+  }
 }
 
 /// Zero-dependency per-tab progressive coach-mark controller backed by [OverlayEntry].
@@ -143,6 +195,7 @@ class AppWalkthroughController {
   final BuildContext Function() contextProvider;
   final VoidCallback? onTourClosed;
 
+  final GlobalKey _overlayRootKey = GlobalKey();
   OverlayEntry? _entry;
   String? _activeUserId;
   String? _activeTabKey;
@@ -150,6 +203,7 @@ class AppWalkthroughController {
   List<WalkthroughStep> _steps = const [];
   int _currentIndex = 0;
   Rect? _targetRect;
+  bool _isResolvingTarget = false;
   bool _enablePulse = true;
   bool _disposed = false;
   int _measureGeneration = 0;
@@ -159,9 +213,16 @@ class AppWalkthroughController {
       tabLabel: 'Home',
       stepIndex: 0,
       targetRect: null,
+      isResolvingTarget: false,
       generation: 0,
     ),
   );
+
+  static bool _hasTargetKey(WalkthroughStep step) {
+    return step.resolveKey != null ||
+        step.targetKey != null ||
+        (step.candidateKeys != null && step.candidateKeys!.isNotEmpty);
+  }
 
   AppWalkthroughController({
     required this.contextProvider,
@@ -172,7 +233,7 @@ class AppWalkthroughController {
   String? get activeTabKey => _activeTabKey;
   int get currentStepIndex => _currentIndex;
 
-  /// Launches a mini-tour scoped to one tab without switching tabs.
+  /// Launches a mini-tour scoped to one tab/page without switching tabs.
   Future<void> startTabTour({
     required String userId,
     required String tabKey,
@@ -183,6 +244,20 @@ class AppWalkthroughController {
     if (_disposed || steps.isEmpty) return;
     final ctx = contextProvider();
     if (!ctx.mounted) return;
+
+    // Filter out conditional steps whose predicate evaluates to false.
+    final activeSteps = steps.where((s) {
+      try {
+        return s.isAvailable?.call() ?? true;
+      } catch (_) {
+        return false;
+      }
+    }).toList();
+    if (activeSteps.isEmpty) {
+      await WalkthroughPrefs.markTabSeen(userId, tabKey);
+      return;
+    }
+
     OverlayState? overlay;
     try {
       overlay = Overlay.maybeOf(ctx, rootOverlay: true);
@@ -199,9 +274,10 @@ class AppWalkthroughController {
     _activeUserId = userId;
     _activeTabKey = tabKey;
     _activeTabLabel = tabLabel;
-    _steps = steps;
+    _steps = activeSteps;
     _currentIndex = 0;
     _targetRect = null;
+    _isResolvingTarget = _hasTargetKey(activeSteps[0]);
     _enablePulse = enablePulse;
 
     // Reset notifier state BEFORE inserting so frame 1 never displays stale
@@ -211,6 +287,7 @@ class AppWalkthroughController {
       tabLabel: tabLabel,
       stepIndex: 0,
       targetRect: null,
+      isResolvingTarget: _isResolvingTarget,
       generation: startGen,
     );
 
@@ -222,13 +299,16 @@ class AppWalkthroughController {
           if (currentSteps.isEmpty) return const SizedBox.shrink();
           final safeIdx = state.stepIndex.clamp(0, currentSteps.length - 1);
           return AppWalkthroughOverlay(
+            key: _overlayRootKey,
             tabLabel: state.tabLabel,
             step: currentSteps[safeIdx],
             stepIndex: safeIdx,
             totalSteps: currentSteps.length,
             targetRect: state.targetRect,
+            isResolvingTarget: state.isResolvingTarget,
             stepGeneration: state.generation,
             enablePulse: _enablePulse,
+            onBack: safeIdx > 0 ? back : null,
             onNext: next,
             onSkip: skip,
           );
@@ -238,6 +318,13 @@ class AppWalkthroughController {
     overlay.insert(_entry!);
 
     unawaited(_goToStep(0));
+  }
+
+  /// Moves backward one step inside the active tour when possible.
+  Future<void> back() async {
+    if (_disposed || !isShowing || _currentIndex <= 0) return;
+    HapticFeedback.selectionClick();
+    await _goToStep(_currentIndex - 1);
   }
 
   /// Advances to the next step inside the active tab tour, or completes and
@@ -268,28 +355,66 @@ class AppWalkthroughController {
     _removeOverlay();
   }
 
+  RenderBox? _resolveOverlayBox() {
+    final ctx = _overlayRootKey.currentContext;
+    if (ctx == null || !ctx.mounted) return null;
+    try {
+      final obj = ctx.findRenderObject();
+      return obj is RenderBox && obj.hasSize ? obj : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _goToStep(int index) async {
     final generation = ++_measureGeneration;
     _currentIndex = index;
     final step = _steps[_currentIndex];
+    final hasKey = _hasTargetKey(step);
 
-    final rect = await _ensureVisibleAndMeasure(step.targetKey, generation);
+    if (_targetRect == null) {
+      // Initial open: keep overlay hidden while resolving target (no center flash).
+      _isResolvingTarget = hasKey;
+      _stateNotifier.value = _WalkthroughState(
+        tabLabel: _activeTabLabel,
+        stepIndex: _currentIndex,
+        targetRect: null,
+        isResolvingTarget: _isResolvingTarget,
+        generation: generation,
+      );
+    } else {
+      // Moving Step A -> Step B: keep previous rect & step visible while resolving
+      // so the spotlight and tooltip glide directly to Step B with zero center jump.
+      _isResolvingTarget = hasKey;
+    }
+
+    // Never measure synchronously on frame 1 — wait for layout first.
+    await _waitNextFrame();
+    if (_disposed || generation != _measureGeneration || !isShowing) return;
+
+    final rect = hasKey
+        ? await _ensureVisibleAndMeasure(step, generation)
+        : null;
     if (_disposed || generation != _measureGeneration || !isShowing) return;
 
     _targetRect = rect;
+    _isResolvingTarget = false;
     _stateNotifier.value = _WalkthroughState(
       tabLabel: _activeTabLabel,
       stepIndex: _currentIndex,
       targetRect: _targetRect,
+      isResolvingTarget: false,
       generation: generation,
     );
   }
 
   Future<void> _waitNextFrame() {
     final completer = Completer<void>();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
       if (!completer.isCompleted) completer.complete();
     });
+    binding.scheduleFrame();
     return completer.future;
   }
 
@@ -297,20 +422,29 @@ class AppWalkthroughController {
     final ctx = key.currentContext;
     if (ctx == null || !ctx.mounted) return null;
 
+    final overlayBox = _resolveOverlayBox();
+
     try {
       final scrollable = Scrollable.maybeOf(ctx);
-      if (scrollable != null) {
+      final isVerticalScrollable = scrollable != null &&
+          axisDirectionToAxis(scrollable.axisDirection) == Axis.vertical;
+      if (isVerticalScrollable) {
         final renderObj = ctx.findRenderObject();
-        if (renderObj is RenderBox && renderObj.hasSize) {
-          final pos = renderObj.localToGlobal(Offset.zero);
-          final viewHeight = MediaQuery.sizeOf(ctx).height;
+        if (renderObj is RenderBox &&
+            renderObj.hasSize &&
+            renderObj.size.width > 0 &&
+            renderObj.size.height > 0) {
+          final pos =
+              renderObj.localToGlobal(Offset.zero, ancestor: overlayBox);
+          final viewHeight =
+              overlayBox?.size.height ?? MediaQuery.sizeOf(ctx).height;
           final offTop = pos.dy < 96;
           final offBottom = pos.dy + renderObj.size.height > viewHeight - 130;
           if (offTop || offBottom) {
             await Scrollable.ensureVisible(
               ctx,
-              alignment: 0.35,
-              duration: const Duration(milliseconds: 180),
+              alignment: 0.25,
+              duration: const Duration(milliseconds: 220),
               curve: Curves.easeOutCubic,
             );
             await _waitNextFrame();
@@ -324,8 +458,14 @@ class AppWalkthroughController {
     if (freshCtx == null || !freshCtx.mounted) return null;
     try {
       final box = freshCtx.findRenderObject();
-      if (box is! RenderBox || !box.hasSize || box.size.isEmpty) return null;
-      final offset = box.localToGlobal(Offset.zero);
+      if (box is! RenderBox ||
+          !box.hasSize ||
+          box.size.width <= 0 ||
+          box.size.height <= 0) {
+        return null;
+      }
+      final freshOverlayBox = _resolveOverlayBox();
+      final offset = box.localToGlobal(Offset.zero, ancestor: freshOverlayBox);
       final rect = offset & box.size;
       if (!rect.left.isFinite ||
           !rect.top.isFinite ||
@@ -340,30 +480,37 @@ class AppWalkthroughController {
   }
 
   Future<Rect?> _ensureVisibleAndMeasure(
-    GlobalKey key,
+    WalkthroughStep step,
     int generation,
   ) async {
-    final stopwatch = Stopwatch()..start();
-    Rect? prev = await _measureKeyOnce(key, generation);
+    GlobalKey? prevKey = step.resolveMountedKey();
+    Rect? prevRect =
+        prevKey != null ? await _measureKeyOnce(prevKey, generation) : null;
     if (_disposed || generation != _measureGeneration) return null;
 
-    // Deterministic short settle loop: up to 4 checks x 50ms (hard 250ms cap)
-    // until two consecutive rects match within 1px.
-    for (int attempt = 0; attempt < 4; attempt++) {
-      if (stopwatch.elapsedMilliseconds >= 250) break;
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+    // Bounded retry loop: up to 6 attempts x 80ms so tab slides and async
+    // loads (e.g., Meds switching from empty -> populated) settle cleanly.
+    for (int attempt = 0; attempt < 6; attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 80));
       if (_disposed || generation != _measureGeneration) return null;
       await _waitNextFrame();
       if (_disposed || generation != _measureGeneration) return null;
-      final current = await _measureKeyOnce(key, generation);
-      if (current != null && prev != null && _rectsMatch(prev, current)) {
-        return current;
+
+      final currentKey = step.resolveMountedKey();
+      final currentRect = currentKey != null
+          ? await _measureKeyOnce(currentKey, generation)
+          : null;
+      if (currentKey != null &&
+          currentKey == prevKey &&
+          currentRect != null &&
+          prevRect != null &&
+          _rectsMatch(prevRect, currentRect)) {
+        return currentRect;
       }
-      if (current != null) {
-        prev = current;
-      }
+      prevKey = currentKey;
+      prevRect = currentRect;
     }
-    return prev;
+    return prevRect;
   }
 
   static bool _rectsMatch(Rect a, Rect b, {double tolerance = 1.0}) {
@@ -408,42 +555,56 @@ class _WalkthroughState {
   final String tabLabel;
   final int stepIndex;
   final Rect? targetRect;
+  final bool isResolvingTarget;
   final int generation;
 
   const _WalkthroughState({
     required this.tabLabel,
     required this.stepIndex,
     required this.targetRect,
+    this.isResolvingTarget = false,
     required this.generation,
   });
 }
 
-/// Theme-matched editorial tooltip card + breathing spotlight cutout +
+/// Theme-matched tooltip card + breathing spotlight cutout +
 /// animated loop-de-loop dashed connector arrow with a filled arrowhead.
 class AppWalkthroughOverlay extends StatefulWidget {
-  static const Color _veilColor = Color(0xC70E1210); // ~78% opacity
+  // Light Mode palette
+  static const Color _lightVeil = Color(0x9E14161A);
+  static const Color _lightSurface = Color(0xFFFFFFFF);
+  static const Color _lightBorder = Color(0xFFE2E0D6);
+  static const Color _lightBadgeBg = Color(0xFFEDF3EE);
+  static const Color _lightBadgeText = Color(0xFF1F6E43);
+  static const Color _lightTitle = Color(0xFF14161B);
+  static const Color _lightBody = Color(0xFF5E616B);
+  static const Color _lightSkip = Color(0xFF7A7D85);
+  static const Color _lightBackBg = Color(0xFFF2F1EA);
+  static const Color _lightBackInk = Color(0xFF2A2E2C);
+  static const Color _lightCtaBg = Color(0xFF18241D);
+  static const Color _lightCtaInk = Color(0xFFFFFFFF);
+  static const Color _lightRing = Color(0xFF1F6E43);
+  static const Color _lightArrowColor = Color(0xFFFFFFFF);
 
-  // Light Mode palette (warm cream + deep forest sage)
-  static const Color _lightSurface = Color(0xFFFAF9F4);
-  static const Color _lightBorderBase = Color(0xFF4A6B57);
-  static const Color _lightBadgeBg = Color(0xFFE6EFE9);
-  static const Color _lightBadgeText = Color(0xFF2F4F3B);
-  static const Color _lightTitle = Color(0xFF1B241E);
-  static const Color _lightBody = Color(0xFF4A5750);
-  static const Color _lightSkip = Color(0xFF6E7C74);
-  static const Color _lightCtaBg = Color(0xFF3D5A45);
-  static const Color _lightCtaInk = Color(0xFFFAF9F4);
-  static const Color _lightArrowColor = Color(0xFFF4F6F1);
-
-  // Dark Mode palette (obsidian botanical + luminous sage)
-  static const Color _darkSurface = Color(0xFF18221D);
-  static const Color _darkSageAccent = Color(0xFF8BB89F);
+  // Dark Mode palette (Neutral Obsidian)
+  static const Color _darkVeil = Color(0xCC0A0B0E);
+  static const Color _darkSurface = Color(0xFF1E2029);
+  static const Color _darkBorder = Color(0xFF2E3240);
+  static const Color _darkBadgeBg = Color(0xFF173325);
+  static const Color _darkBadgeText = Color(0xFF4ADE80);
+  static const Color _darkTitle = Color(0xFFFFFFFF);
+  static const Color _darkBody = Color(0xFFA8AAB8);
+  static const Color _darkSkip = Color(0xFF8C8F9E);
+  static const Color _darkBackBg = Color(0xFF262936);
+  static const Color _darkBackInk = Color(0xFFDCE0EA);
+  static const Color _darkCtaBg = Color(0xFF1E844E);
+  static const Color _darkCtaInk = Color(0xFFFFFFFF);
+  static const Color _darkRing = Color(0xFF34C77B);
   static const Color _darkArrowColor = Color(0xFF9CC8AF);
-  static const Color _darkTitle = Color(0xFFF4F6F1);
-  static const Color _darkBody = Color(0xFFB9C7BE);
-  static const Color _darkCtaInk = Color(0xFF0E1612);
 
-  static const Duration _moveDuration = Duration(milliseconds: 260);
+  static const Duration _moveDuration = Duration(milliseconds: 240);
+  static const Duration _fadeInDuration = Duration(milliseconds: 180);
+  static const Duration _textFadeDuration = Duration(milliseconds: 180);
   static const Duration _arrowDuration = Duration(milliseconds: 420);
   static const double _cutoutPadding = 4.0;
   static const double _minScreenMargin = 12.0;
@@ -456,8 +617,10 @@ class AppWalkthroughOverlay extends StatefulWidget {
   final int stepIndex;
   final int totalSteps;
   final Rect? targetRect;
+  final bool isResolvingTarget;
   final int stepGeneration;
   final bool enablePulse;
+  final VoidCallback? onBack;
   final VoidCallback onNext;
   final VoidCallback onSkip;
 
@@ -468,8 +631,10 @@ class AppWalkthroughOverlay extends StatefulWidget {
     required this.stepIndex,
     required this.totalSteps,
     required this.targetRect,
+    this.isResolvingTarget = false,
     this.stepGeneration = 0,
     this.enablePulse = true,
+    this.onBack,
     required this.onNext,
     required this.onSkip,
   });
@@ -481,11 +646,23 @@ class AppWalkthroughOverlay extends StatefulWidget {
 class _AppWalkthroughOverlayState extends State<AppWalkthroughOverlay>
     with TickerProviderStateMixin {
   late final AnimationController _pulseController;
+  late final AnimationController _transitionController;
   late final AnimationController _arrowController;
   late final Animation<double> _pulseAnim;
+  late final Animation<double> _transitionAnim;
   late final Animation<double> _arrowAnim;
   final GlobalKey _cardKey = GlobalKey();
-  Rect? _measuredCardRect;
+  double? _measuredCardHeight;
+  bool _hasShownOnce = false;
+
+  // Interpolated endpoints for smooth Step A -> Step B glides.
+  Rect? _fromRect;
+  Rect? _toRect;
+  double? _fromCardTop;
+  double? _toCardTop;
+  double _fromBorderRadius = 18.0;
+  double _toBorderRadius = 18.0;
+  bool _arrowPendingForTransition = false;
 
   @override
   void initState() {
@@ -498,6 +675,25 @@ class _AppWalkthroughOverlayState extends State<AppWalkthroughOverlay>
       parent: _pulseController,
       curve: Curves.easeInOut,
     );
+
+    _transitionController = AnimationController(
+      vsync: this,
+      duration: AppWalkthroughOverlay._moveDuration,
+      value: 1.0,
+    );
+    _transitionAnim = CurvedAnimation(
+      parent: _transitionController,
+      curve: Curves.easeOutCubic,
+    );
+    _transitionController.addStatusListener((status) {
+      if (status == AnimationStatus.completed &&
+          _arrowPendingForTransition &&
+          mounted &&
+          _toRect != null) {
+        _arrowPendingForTransition = false;
+        _arrowController.forward(from: 0.0);
+      }
+    });
 
     _arrowController = AnimationController(
       vsync: this,
@@ -514,7 +710,79 @@ class _AppWalkthroughOverlayState extends State<AppWalkthroughOverlay>
       _pulseController.value = 0.35;
     }
 
-    _replayArrowAndMeasureCard();
+    if (!widget.isResolvingTarget || widget.targetRect != null) {
+      _arrowPendingForTransition = false;
+      if (widget.targetRect != null) {
+        _arrowController.forward(from: 0.0);
+      }
+      _scheduleCardMeasure();
+    }
+  }
+
+  Rect? _currentAnimatedRect() {
+    final t = _transitionAnim.value;
+    if (_fromRect != null && _toRect != null) {
+      return Rect.lerp(_fromRect, _toRect, t);
+    }
+    return _toRect;
+  }
+
+  double? _currentAnimatedCardTop() {
+    final t = _transitionAnim.value;
+    if (_fromCardTop != null && _toCardTop != null) {
+      return lerpDouble(_fromCardTop, _toCardTop, t);
+    }
+    return _toCardTop;
+  }
+
+  double _currentAnimatedBorderRadius() {
+    final t = _transitionAnim.value;
+    return lerpDouble(_fromBorderRadius, _toBorderRadius, t) ?? _toBorderRadius;
+  }
+
+  Rect? _computePaddedTarget(Rect? rawRect, Size screenSize) {
+    if (rawRect == null) return null;
+    final inflated = rawRect.inflate(AppWalkthroughOverlay._cutoutPadding);
+    final maxRight = (screenSize.width - AppWalkthroughOverlay._minScreenMargin)
+        .clamp(AppWalkthroughOverlay._minScreenMargin, screenSize.width);
+    final clampedLeft = inflated.left
+        .clamp(AppWalkthroughOverlay._minScreenMargin, maxRight)
+        .toDouble();
+    final clampedRight = inflated.right
+        .clamp(clampedLeft, maxRight)
+        .toDouble();
+    return Rect.fromLTRB(
+      clampedLeft,
+      inflated.top,
+      clampedRight,
+      inflated.bottom,
+    );
+  }
+
+  double _computeCardTop({
+    required Rect? paddedTarget,
+    required Size screenSize,
+    required double topSafe,
+    required double bottomSafe,
+    required double cardHeight,
+  }) {
+    final maxTop = (screenSize.height - bottomSafe - cardHeight)
+        .clamp(topSafe, screenSize.height);
+    if (paddedTarget == null) {
+      return ((screenSize.height - cardHeight) / 2).clamp(topSafe, maxTop);
+    }
+    final spaceBelow = screenSize.height - bottomSafe - paddedTarget.bottom;
+    final spaceAbove = paddedTarget.top - topSafe;
+    final required = cardHeight + AppWalkthroughOverlay._arrowVerticalGap;
+    final placeBelow = spaceBelow >= required || spaceBelow >= spaceAbove;
+    if (placeBelow) {
+      final rawTop =
+          paddedTarget.bottom + AppWalkthroughOverlay._arrowVerticalGap;
+      return rawTop.clamp(topSafe, maxTop);
+    }
+    final rawTop =
+        paddedTarget.top - AppWalkthroughOverlay._arrowVerticalGap - cardHeight;
+    return rawTop.clamp(topSafe, maxTop);
   }
 
   @override
@@ -528,24 +796,104 @@ class _AppWalkthroughOverlayState extends State<AppWalkthroughOverlay>
         _pulseController.value = 0.35;
       }
     }
-    if (oldWidget.stepIndex != widget.stepIndex ||
+
+    final stepOrTargetChanged = oldWidget.stepIndex != widget.stepIndex ||
         oldWidget.stepGeneration != widget.stepGeneration ||
-        oldWidget.targetRect != widget.targetRect) {
-      _replayArrowAndMeasureCard();
+        oldWidget.targetRect != widget.targetRect ||
+        oldWidget.isResolvingTarget != widget.isResolvingTarget;
+    if (!stepOrTargetChanged) return;
+
+    final hideForInitialResolve = widget.isResolvingTarget &&
+        widget.targetRect == null &&
+        !_hasShownOnce;
+    if (hideForInitialResolve) return;
+
+    final media = MediaQuery.of(context);
+    final screenSize = media.size;
+    final topSafe = media.padding.top + 14;
+    final bottomSafe = media.padding.bottom + 94;
+    final cardHeight =
+        _measuredCardHeight ?? AppWalkthroughOverlay._estimatedCardHeight;
+    final nextPadded = _computePaddedTarget(widget.targetRect, screenSize);
+    final nextCardTop = _computeCardTop(
+      paddedTarget: nextPadded,
+      screenSize: screenSize,
+      topSafe: topSafe,
+      bottomSafe: bottomSafe,
+      cardHeight: cardHeight,
+    );
+    final nextRadius =
+        widget.step.borderRadius + AppWalkthroughOverlay._cutoutPadding;
+
+    if (!_hasShownOnce) {
+      // First visible appearance: land directly at the target with no glide.
+      _hasShownOnce = true;
+      _fromRect = nextPadded;
+      _toRect = nextPadded;
+      _fromCardTop = nextCardTop;
+      _toCardTop = nextCardTop;
+      _fromBorderRadius = nextRadius;
+      _toBorderRadius = nextRadius;
+      _transitionController.value = 1.0;
+      _arrowPendingForTransition = false;
+      if (nextPadded != null) {
+        _arrowController.forward(from: 0.0);
+      } else {
+        _arrowController.value = 0.0;
+      }
+      _scheduleCardMeasure();
+      return;
     }
+
+    // Subsequent Step A -> Step B transition: glide cutout & card smoothly.
+    final prevAnimatedRect = _currentAnimatedRect();
+    final prevAnimatedCardTop = _currentAnimatedCardTop();
+    final prevAnimatedRadius = _currentAnimatedBorderRadius();
+
+    _fromRect = prevAnimatedRect ?? nextPadded;
+    _toRect = nextPadded;
+    _fromCardTop = prevAnimatedCardTop ?? nextCardTop;
+    _toCardTop = nextCardTop;
+    _fromBorderRadius = prevAnimatedRadius;
+    _toBorderRadius = nextRadius;
+
+    _arrowController.value = 0.0;
+    _arrowPendingForTransition = nextPadded != null;
+    _transitionController.forward(from: 0.0);
+    _scheduleCardMeasure();
   }
 
-  void _replayArrowAndMeasureCard() {
-    _arrowController.forward(from: 0.0);
+  void _scheduleCardMeasure() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final ctx = _cardKey.currentContext;
       if (ctx == null || !ctx.mounted) return;
       final box = ctx.findRenderObject();
       if (box is! RenderBox || !box.hasSize || box.size.isEmpty) return;
-      final rect = box.localToGlobal(Offset.zero) & box.size;
-      if (rect != _measuredCardRect) {
-        setState(() => _measuredCardRect = rect);
+      final newHeight = box.size.height;
+      if (_measuredCardHeight == null ||
+          (newHeight - _measuredCardHeight!).abs() > 1.0) {
+        setState(() {
+          _measuredCardHeight = newHeight;
+          // Recompute target cardTop silently using the real height if settled.
+          if (_transitionController.isCompleted) {
+            final media = MediaQuery.of(context);
+            final screenSize = media.size;
+            final topSafe = media.padding.top + 14;
+            final bottomSafe = media.padding.bottom + 94;
+            final nextPadded =
+                _computePaddedTarget(widget.targetRect, screenSize);
+            final refinedTop = _computeCardTop(
+              paddedTarget: nextPadded,
+              screenSize: screenSize,
+              topSafe: topSafe,
+              bottomSafe: bottomSafe,
+              cardHeight: newHeight,
+            );
+            _fromCardTop = refinedTop;
+            _toCardTop = refinedTop;
+          }
+        });
       }
     });
   }
@@ -553,127 +901,69 @@ class _AppWalkthroughOverlayState extends State<AppWalkthroughOverlay>
   @override
   void dispose() {
     _pulseController.dispose();
+    _transitionController.dispose();
     _arrowController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final bool hideForInitialResolve = widget.isResolvingTarget &&
+        widget.targetRect == null &&
+        !_hasShownOnce;
+
     final media = MediaQuery.of(context);
     final screenSize = media.size;
     final topSafe = media.padding.top + 14;
     // Clear the floating dark bottom dock (~84px) plus system gesture/nav bar.
     final bottomSafe = media.padding.bottom + 94;
-
-    Rect? paddedTarget;
-    if (widget.targetRect != null) {
-      final inflated = widget.targetRect!.inflate(
-        AppWalkthroughOverlay._cutoutPadding,
-      );
-      final maxRight = (screenSize.width - AppWalkthroughOverlay._minScreenMargin)
-          .clamp(AppWalkthroughOverlay._minScreenMargin, screenSize.width);
-      final clampedLeft = inflated.left
-          .clamp(AppWalkthroughOverlay._minScreenMargin, maxRight)
-          .toDouble();
-      final clampedRight = inflated.right
-          .clamp(clampedLeft, maxRight)
-          .toDouble();
-      paddedTarget = Rect.fromLTRB(
-        clampedLeft,
-        inflated.top,
-        clampedRight,
-        inflated.bottom,
-      );
-    }
     final double cardWidth =
         (screenSize.width - (AppWalkthroughOverlay._horizontalMargin * 2))
             .clamp(220.0, 420.0);
+    final double effectiveCardHeight =
+        _measuredCardHeight ?? AppWalkthroughOverlay._estimatedCardHeight;
 
-    bool placeBelow = true;
-    double cardTop = 0;
-    double? cardBottom;
+    final Rect? paddedTarget =
+        _computePaddedTarget(widget.targetRect, screenSize);
+    final double targetCardTop = _computeCardTop(
+      paddedTarget: paddedTarget,
+      screenSize: screenSize,
+      topSafe: topSafe,
+      bottomSafe: bottomSafe,
+      cardHeight: effectiveCardHeight,
+    );
+    final double targetBorderRadius =
+        widget.step.borderRadius + AppWalkthroughOverlay._cutoutPadding;
 
-    if (paddedTarget == null) {
-      cardTop = ((screenSize.height -
-                  AppWalkthroughOverlay._estimatedCardHeight) /
-              2)
-          .clamp(
-        topSafe,
-        (screenSize.height -
-                bottomSafe -
-                AppWalkthroughOverlay._estimatedCardHeight)
-            .clamp(topSafe, screenSize.height),
-      );
-      cardBottom = null;
-    } else {
-      final spaceBelow = screenSize.height - bottomSafe - paddedTarget.bottom;
-      final spaceAbove = paddedTarget.top - topSafe;
-      final required = AppWalkthroughOverlay._estimatedCardHeight +
-          AppWalkthroughOverlay._arrowVerticalGap;
-      placeBelow = spaceBelow >= required || spaceBelow >= spaceAbove;
-
-      if (placeBelow) {
-        final rawTop =
-            paddedTarget.bottom + AppWalkthroughOverlay._arrowVerticalGap;
-        final maxTop = (screenSize.height -
-                bottomSafe -
-                AppWalkthroughOverlay._estimatedCardHeight)
-            .clamp(topSafe, screenSize.height);
-        cardTop = rawTop.clamp(topSafe, maxTop);
-        cardBottom = null;
-      } else {
-        final desiredBottomEdge =
-            paddedTarget.top - AppWalkthroughOverlay._arrowVerticalGap;
-        final minBottomEdge =
-            topSafe + AppWalkthroughOverlay._estimatedCardHeight;
-        final clampedBottomEdge = desiredBottomEdge.clamp(
-          minBottomEdge,
-          (screenSize.height - bottomSafe).clamp(minBottomEdge, screenSize.height),
-        );
-        cardBottom = screenSize.height - clampedBottomEdge;
-      }
+    // Seed initial endpoints synchronously if the overlay mounted with data ready.
+    if (!hideForInitialResolve && !_hasShownOnce) {
+      _hasShownOnce = true;
+      _fromRect = paddedTarget;
+      _toRect = paddedTarget;
+      _fromCardTop = targetCardTop;
+      _toCardTop = targetCardTop;
+      _fromBorderRadius = targetBorderRadius;
+      _toBorderRadius = targetBorderRadius;
     }
-
-    // Approximate card rect immediately so the dotted arrow starts cleanly even on frame 1.
-    final Rect fallbackCardRect = placeBelow
-        ? Rect.fromLTWH(
-            (screenSize.width - cardWidth) / 2,
-            cardTop,
-            cardWidth,
-            AppWalkthroughOverlay._estimatedCardHeight,
-          )
-        : Rect.fromLTRB(
-            (screenSize.width - cardWidth) / 2,
-            (screenSize.height - (cardBottom ?? bottomSafe)) -
-                AppWalkthroughOverlay._estimatedCardHeight,
-            (screenSize.width + cardWidth) / 2,
-            screenSize.height - (cardBottom ?? bottomSafe),
-          );
-
-    final Rect arrowCardRect = _measuredCardRect != null &&
-            (_measuredCardRect!.top - fallbackCardRect.top).abs() < 40 &&
-            (_measuredCardRect!.bottom - fallbackCardRect.bottom).abs() < 40
-        ? _measuredCardRect!
-        : fallbackCardRect;
 
     final isLast = widget.stepIndex >= widget.totalSteps - 1;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    final Color veilColor = isDark
+        ? AppWalkthroughOverlay._darkVeil
+        : AppWalkthroughOverlay._lightVeil;
     final Color cardSurface = isDark
         ? AppWalkthroughOverlay._darkSurface
         : AppWalkthroughOverlay._lightSurface;
     final Color cardBorder = isDark
-        ? AppWalkthroughOverlay._darkSageAccent.withValues(alpha: 0.45)
-        : AppWalkthroughOverlay._lightBorderBase.withValues(alpha: 0.45);
-    final double cardBorderWidth = isDark ? 1.2 : 1.5;
+        ? AppWalkthroughOverlay._darkBorder
+        : AppWalkthroughOverlay._lightBorder;
+    const double cardBorderWidth = 1.0;
     final Color badgeBg = isDark
-        ? AppWalkthroughOverlay._darkSageAccent.withValues(alpha: 0.16)
+        ? AppWalkthroughOverlay._darkBadgeBg
         : AppWalkthroughOverlay._lightBadgeBg;
-    final Color badgeBorder = isDark
-        ? AppWalkthroughOverlay._darkSageAccent.withValues(alpha: 0.42)
-        : AppWalkthroughOverlay._lightBorderBase.withValues(alpha: 0.25);
     final Color badgeText = isDark
-        ? AppWalkthroughOverlay._darkSageAccent
+        ? AppWalkthroughOverlay._darkBadgeText
         : AppWalkthroughOverlay._lightBadgeText;
     final Color titleColor = isDark
         ? AppWalkthroughOverlay._darkTitle
@@ -682,16 +972,22 @@ class _AppWalkthroughOverlayState extends State<AppWalkthroughOverlay>
         ? AppWalkthroughOverlay._darkBody
         : AppWalkthroughOverlay._lightBody;
     final Color skipColor = isDark
-        ? AppWalkthroughOverlay._darkBody.withValues(alpha: 0.8)
+        ? AppWalkthroughOverlay._darkSkip
         : AppWalkthroughOverlay._lightSkip;
+    final Color backBg = isDark
+        ? AppWalkthroughOverlay._darkBackBg
+        : AppWalkthroughOverlay._lightBackBg;
+    final Color backInk = isDark
+        ? AppWalkthroughOverlay._darkBackInk
+        : AppWalkthroughOverlay._lightBackInk;
     final Color activeDotColor = isDark
-        ? AppWalkthroughOverlay._darkSageAccent
-        : AppWalkthroughOverlay._lightCtaBg;
+        ? AppWalkthroughOverlay._darkRing
+        : AppWalkthroughOverlay._lightRing;
     final Color inactiveDotColor = isDark
-        ? AppWalkthroughOverlay._darkSageAccent.withValues(alpha: 0.28)
-        : AppWalkthroughOverlay._lightCtaBg.withValues(alpha: 0.22);
+        ? const Color(0xFF343848)
+        : const Color(0xFFD6D4CA);
     final Color ctaBg = isDark
-        ? AppWalkthroughOverlay._darkSageAccent
+        ? AppWalkthroughOverlay._darkCtaBg
         : AppWalkthroughOverlay._lightCtaBg;
     final Color ctaInk = isDark
         ? AppWalkthroughOverlay._darkCtaInk
@@ -700,8 +996,8 @@ class _AppWalkthroughOverlayState extends State<AppWalkthroughOverlay>
         ? AppWalkthroughOverlay._darkArrowColor
         : AppWalkthroughOverlay._lightArrowColor;
     final Color haloColor = isDark
-        ? AppWalkthroughOverlay._darkSageAccent
-        : AppWalkthroughOverlay._lightArrowColor;
+        ? AppWalkthroughOverlay._darkRing
+        : AppWalkthroughOverlay._lightRing;
     final Color sparklePrimary = isDark
         ? const Color(0xFFC8E6D4)
         : const Color(0xFFF7E9C4);
@@ -709,255 +1005,276 @@ class _AppWalkthroughOverlayState extends State<AppWalkthroughOverlay>
         ? const Color(0xFFF4F6F1)
         : const Color(0xFFFAF9F4);
 
-    return Material(
-      color: Colors.transparent,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          // Tap-safe scrim + breathing cutout + animated loop-de-loop dashed arrow.
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () {},
-              child: AnimatedBuilder(
-                animation: Listenable.merge([_pulseAnim, _arrowAnim]),
-                builder: (_, _) {
-                  if (paddedTarget == null) {
-                    return CustomPaint(
-                      painter: SpotlightArrowPainter(
-                        veilColor: AppWalkthroughOverlay._veilColor,
-                        sageColor: haloColor,
-                        arrowColor: arrowColor,
-                        sparklePrimary: sparklePrimary,
-                        sparkleSecondary: sparkleSecondary,
-                        cutoutRect: null,
-                        cardRect: null,
-                        borderRadius: widget.step.borderRadius +
-                            AppWalkthroughOverlay._cutoutPadding,
-                        pulseProgress: _pulseAnim.value,
-                        arrowProgress: 0.0,
-                        twistDirection: widget.stepIndex.isEven ? 1.0 : -1.0,
-                      ),
-                    );
-                  }
-                  return TweenAnimationBuilder<Rect?>(
-                    tween: RectTween(begin: paddedTarget, end: paddedTarget),
-                    duration: AppWalkthroughOverlay._moveDuration,
-                    curve: Curves.easeOutCubic,
-                    builder: (_, animatedRect, _) {
-                      return CustomPaint(
-                        painter: SpotlightArrowPainter(
-                          veilColor: AppWalkthroughOverlay._veilColor,
-                          sageColor: haloColor,
-                          arrowColor: arrowColor,
-                          sparklePrimary: sparklePrimary,
-                          sparkleSecondary: sparkleSecondary,
-                          cutoutRect: animatedRect,
-                          cardRect: arrowCardRect,
-                          borderRadius: widget.step.borderRadius +
-                              AppWalkthroughOverlay._cutoutPadding,
-                          pulseProgress: _pulseAnim.value,
-                          arrowProgress: _arrowAnim.value,
-                          twistDirection: widget.stepIndex.isEven ? 1.0 : -1.0,
-                        ),
-                      );
-                    },
-                  );
-                },
-              ),
+    final Widget tooltipCard = Align(
+      alignment: Alignment.topCenter,
+      child: SizedBox(
+        width: cardWidth,
+        child: Container(
+          key: _cardKey,
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: cardSurface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: cardBorder,
+              width: cardBorderWidth,
             ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.16),
+                blurRadius: isDark ? 24 : 20,
+                offset: Offset(0, isDark ? 10 : 8),
+              ),
+            ],
           ),
-
-          // Theme-matched editorial tooltip card.
-          Positioned(
-            top: cardBottom == null ? cardTop : null,
-            bottom: cardBottom,
-            left: AppWalkthroughOverlay._horizontalMargin,
-            right: AppWalkthroughOverlay._horizontalMargin,
-            child: Align(
-              alignment:
-                  cardBottom == null ? Alignment.topCenter : Alignment.bottomCenter,
-              child: SizedBox(
-                width: cardWidth,
-                child: Container(
-                  key: _cardKey,
-                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 16),
-                  decoration: BoxDecoration(
-                    color: cardSurface,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(
-                      color: cardBorder,
-                      width: cardBorderWidth,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.18),
-                        blurRadius: isDark ? 28 : 24,
-                        offset: Offset(0, isDark ? 12 : 10),
+          child: AnimatedSwitcher(
+            duration: AppWalkthroughOverlay._textFadeDuration,
+            switchInCurve: Curves.easeOut,
+            switchOutCurve: Curves.easeIn,
+            transitionBuilder: (child, anim) => FadeTransition(
+              opacity: anim,
+              child: child,
+            ),
+            child: Column(
+              key: ValueKey<String>(
+                '${widget.tabLabel}-${widget.stepIndex}',
+              ),
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Top row: Tab · step/total pill + muted Skip button
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 3.5,
                       ),
-                    ],
-                  ),
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 200),
-                    switchInCurve: Curves.easeOutCubic,
-                    transitionBuilder: (child, anim) => FadeTransition(
-                      opacity: anim,
-                      child: ScaleTransition(
-                        scale: Tween<double>(begin: 0.97, end: 1.0)
-                            .animate(anim),
-                        child: child,
+                      decoration: BoxDecoration(
+                        color: badgeBg,
+                        borderRadius: BorderRadius.circular(99),
                       ),
-                    ),
-                    child: Column(
-                      key: ValueKey<String>(
-                        '${widget.tabLabel}-${widget.stepIndex}',
-                      ),
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // Top row: Tab · step/total pill + muted Skip button
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 3.5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: badgeBg,
-                                borderRadius: BorderRadius.circular(99),
-                                border: Border.all(
-                                  color: badgeBorder,
-                                  width: 1,
-                                ),
-                              ),
-                              child: Text(
-                                '${widget.tabLabel} · ${widget.stepIndex + 1}/${widget.totalSteps}',
-                                style: TextStyle(
-                                  color: badgeText,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.15,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const Spacer(),
-                            TextButton(
-                              onPressed: widget.onSkip,
-                              style: TextButton.styleFrom(
-                                foregroundColor: skipColor,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 4,
-                                ),
-                                minimumSize: Size.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              child: const Text(
-                                'Skip',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
+                      child: Text(
+                        '${widget.tabLabel} · ${widget.stepIndex + 1}/${widget.totalSteps}',
+                        style: TextStyle(
+                          color: badgeText,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.15,
+                          fontFeatures: const [
+                            FontFeature.tabularFigures(),
                           ],
                         ),
-                        const SizedBox(height: 11),
-
-                        // Editorial title + muted body copy
-                        Text(
-                          widget.step.title,
-                          style: TextStyle(
-                            color: titleColor,
-                            fontSize: 17.5,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.25,
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                        Text(
-                          widget.step.description,
-                          style: TextStyle(
-                            color: bodyColor,
-                            fontSize: 13.5,
-                            height: 1.42,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        const SizedBox(height: 15),
-
-                        // Bottom row: Animated progress dots + pill CTA
-                        Row(
-                          children: [
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: List.generate(widget.totalSteps, (idx) {
-                                final active = idx == widget.stepIndex;
-                                return AnimatedContainer(
-                                  duration: const Duration(milliseconds: 220),
-                                  margin: const EdgeInsets.only(right: 6),
-                                  width: active ? 18 : 6,
-                                  height: 6,
-                                  decoration: BoxDecoration(
-                                    color: active
-                                        ? activeDotColor
-                                        : inactiveDotColor,
-                                    borderRadius: BorderRadius.circular(99),
-                                  ),
-                                );
-                              }),
-                            ),
-                            const Spacer(),
-                            ElevatedButton(
-                              onPressed: widget.onNext,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: ctaBg,
-                                foregroundColor: ctaInk,
-                                elevation: 0,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                  vertical: 9,
-                                ),
-                                minimumSize: Size.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(99),
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    isLast ? 'Got it' : 'Next',
-                                    style: const TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  if (!isLast) ...[
-                                    const SizedBox(width: 2),
-                                    const Icon(
-                                      Icons.arrow_right_rounded,
-                                      size: 18,
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
+                      ),
                     ),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: widget.onSkip,
+                      style: TextButton.styleFrom(
+                        foregroundColor: skipColor,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: const Text(
+                        'Skip',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 11),
+
+                // Title + body copy
+                Text(
+                  widget.step.title,
+                  style: TextStyle(
+                    color: titleColor,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.2,
                   ),
                 ),
-              ),
+                const SizedBox(height: 5),
+                Text(
+                  widget.step.description,
+                  style: TextStyle(
+                    color: bodyColor,
+                    fontSize: 13.5,
+                    height: 1.45,
+                    fontWeight: FontWeight.w400,
+                  ),
+                ),
+                const SizedBox(height: 15),
+
+                // Bottom row: Progress dots + optional Back + Next/Got it CTA
+                Row(
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: List.generate(widget.totalSteps, (idx) {
+                        final active = idx == widget.stepIndex;
+                        return AnimatedContainer(
+                          duration: const Duration(milliseconds: 220),
+                          margin: const EdgeInsets.only(right: 5),
+                          width: active ? 16 : 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: active ? activeDotColor : inactiveDotColor,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                        );
+                      }),
+                    ),
+                    const Spacer(),
+                    if (widget.onBack != null) ...[
+                      TextButton(
+                        onPressed: widget.onBack,
+                        style: TextButton.styleFrom(
+                          backgroundColor: backBg,
+                          foregroundColor: backInk,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                        ),
+                        child: const Text(
+                          'Back',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    ElevatedButton(
+                      onPressed: widget.onNext,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: ctaBg,
+                        foregroundColor: ctaInk,
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 8,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            isLast ? 'Got it' : 'Next',
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (!isLast) ...[
+                            const SizedBox(width: 2),
+                            const Icon(
+                              Icons.arrow_right_rounded,
+                              size: 18,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
-        ],
+        ),
+      ),
+    );
+
+    return Material(
+      color: Colors.transparent,
+      child: SizedBox.expand(
+        child: IgnorePointer(
+          ignoring: hideForInitialResolve,
+          child: AnimatedOpacity(
+            opacity: hideForInitialResolve ? 0.0 : 1.0,
+            duration: AppWalkthroughOverlay._fadeInDuration,
+            curve: Curves.easeOut,
+            child: hideForInitialResolve
+                ? const SizedBox.expand()
+                : AnimatedBuilder(
+                    animation: Listenable.merge([
+                      _pulseAnim,
+                      _transitionAnim,
+                      _arrowAnim,
+                    ]),
+                    builder: (_, child) {
+                      final animatedRect = _currentAnimatedRect();
+                      final animatedCardTop =
+                          _currentAnimatedCardTop() ?? targetCardTop;
+                      final animatedRadius = _currentAnimatedBorderRadius();
+                      final arrowCardRect = Rect.fromLTWH(
+                        (screenSize.width - cardWidth) / 2,
+                        animatedCardTop,
+                        cardWidth,
+                        effectiveCardHeight,
+                      );
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          // Tap-safe scrim + gliding cutout + animated arrow.
+                          Positioned.fill(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {},
+                              child: CustomPaint(
+                                painter: SpotlightArrowPainter(
+                                  veilColor: veilColor,
+                                  sageColor: haloColor,
+                                  arrowColor: arrowColor,
+                                  sparklePrimary: sparklePrimary,
+                                  sparkleSecondary: sparkleSecondary,
+                                  cutoutRect: animatedRect,
+                                  cardRect:
+                                      animatedRect != null ? arrowCardRect : null,
+                                  borderRadius: animatedRadius,
+                                  pulseProgress: _pulseAnim.value,
+                                  arrowProgress:
+                                      animatedRect != null ? _arrowAnim.value : 0.0,
+                                  twistDirection:
+                                      widget.stepIndex.isEven ? 1.0 : -1.0,
+                                  isDark: isDark,
+                                ),
+                              ),
+                            ),
+                          ),
+                          // Gliding theme-matched tooltip card.
+                          Positioned(
+                            top: animatedCardTop,
+                            left: AppWalkthroughOverlay._horizontalMargin,
+                            right: AppWalkthroughOverlay._horizontalMargin,
+                            child: child!,
+                          ),
+                        ],
+                      );
+                    },
+                    child: tooltipCard,
+                  ),
+          ),
+        ),
       ),
     );
   }
@@ -979,6 +1296,7 @@ class SpotlightArrowPainter extends CustomPainter {
   final double pulseProgress;
   final double arrowProgress;
   final double twistDirection;
+  final bool isDark;
 
   const SpotlightArrowPainter({
     required this.veilColor,
@@ -992,6 +1310,7 @@ class SpotlightArrowPainter extends CustomPainter {
     required this.pulseProgress,
     required this.arrowProgress,
     this.twistDirection = 1.0,
+    this.isDark = true,
   }) : arrowColor = arrowColor ?? sageColor;
 
   static bool _isValidRect(Rect? r) {
@@ -1103,20 +1422,38 @@ class SpotlightArrowPainter extends CustomPainter {
     );
     canvas.drawPath(combined, veilPaint);
 
-    // Breathing luminous outer halo around the cutout.
+    // Spotlight cutout rim & breathing outer ring.
     final p = pulseProgress.clamp(0.0, 1.0);
-    final outerHalo = rrect.inflate(3.5 + p * 5.0);
-    final outerHaloPaint = Paint()
-      ..color = sageColor.withValues(alpha: 0.16 + p * 0.22)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3.0 + p * 2.5;
-    canvas.drawRRect(outerHalo, outerHaloPaint);
+    if (isDark) {
+      // Dark Mode: unchanged luminous sage breathing halo & crisp ring.
+      final outerHalo = rrect.inflate(3.5 + p * 5.0);
+      final outerHaloPaint = Paint()
+        ..color = sageColor.withValues(alpha: 0.16 + p * 0.22)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.0 + p * 2.5;
+      canvas.drawRRect(outerHalo, outerHaloPaint);
 
-    final ringPaint = Paint()
-      ..color = sageColor.withValues(alpha: 0.85 + p * 0.15)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.0;
-    canvas.drawRRect(rrect, ringPaint);
+      final ringPaint = Paint()
+        ..color = sageColor.withValues(alpha: 0.90 + p * 0.10)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5;
+      canvas.drawRRect(rrect, ringPaint);
+    } else {
+      // Light Mode: crisp 1.5px white outer rim + outward-only pulsing white
+      // ring (0px -> 7px, fading 0.45 -> 0.0) with zero green bleed or blur.
+      final outerPulse = rrect.inflate(0.75 + p * 7.0);
+      final outerPulsePaint = Paint()
+        ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.45 * (1.0 - p))
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5;
+      canvas.drawRRect(outerPulse, outerPulsePaint);
+
+      final lightRimPaint = Paint()
+        ..color = const Color(0xFFFFFFFF)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5;
+      canvas.drawRRect(rrect.inflate(0.75), lightRimPaint);
+    }
 
     // Animated loop-de-loop dashed connector arrow from tooltip edge to cutout edge.
     if (!_isValidRect(cardRect) || arrowProgress <= 0.01) return;
@@ -1352,6 +1689,7 @@ class SpotlightArrowPainter extends CustomPainter {
         oldDelegate.sageColor != sageColor ||
         oldDelegate.arrowColor != arrowColor ||
         oldDelegate.sparklePrimary != sparklePrimary ||
-        oldDelegate.sparkleSecondary != sparkleSecondary;
+        oldDelegate.sparkleSecondary != sparkleSecondary ||
+        oldDelegate.isDark != isDark;
   }
 }

@@ -374,9 +374,12 @@ class _HomeScreenState extends State<HomeScreen> {
   final GlobalKey _wkSkinCheckKey = GlobalKey();
   final GlobalKey _wkHealthProfileKey = GlobalKey();
   final GlobalKey _wkAdherenceKey = GlobalKey();
-  final GlobalKey _wkScanRxKey = GlobalKey();
+  final GlobalKey _wkMedsEmptyAddRxKey = GlobalKey();
+  final GlobalKey _wkMedsPopulatedAddRxKey = GlobalKey();
+  final GlobalKey _wkMedsScheduleCardKey = GlobalKey();
   final GlobalKey _wkChatFilterKey = GlobalKey();
   final GlobalKey _wkChatInputKey = GlobalKey();
+  final GlobalKey _wkChatMyMedsKey = GlobalKey();
   final GlobalKey _wkProfileStatsKey = GlobalKey();
   final GlobalKey _wkProfilePrefsKey = GlobalKey();
   late final AppWalkthroughController _walkthroughController;
@@ -525,35 +528,46 @@ class _HomeScreenState extends State<HomeScreen> {
       case 1:
         return [
           WalkthroughStep(
-            targetKey: _wkAdherenceKey,
-            title: 'Track Adherence',
+            candidateKeys: [_wkMedsPopulatedAddRxKey, _wkMedsEmptyAddRxKey],
+            title: 'Add Prescription',
             description:
-                'Review your 7-day and 30-day progress and export reports anytime.',
-            borderRadius: 20,
+                'Upload a prescription photo to auto-extract medicines and build your schedule.',
+            borderRadius: 99,
           ),
           WalkthroughStep(
-            targetKey: _wkScanRxKey,
-            title: 'Scan Prescriptions',
+            targetKey: _wkMedsScheduleCardKey,
+            isAvailable: () =>
+                WalkthroughStep.isKeyMountedWithSize(_wkMedsScheduleCardKey),
+            title: 'Schedule & Dose Logging',
             description:
-                'Upload a handwritten Rx to auto-extract medicines and set offline reminders.',
-            borderRadius: 99,
+                'Tap a dose to mark Taken, Skipped, or Missed right from your timeline.',
+            borderRadius: 18,
+          ),
+          WalkthroughStep(
+            targetKey: _wkAdherenceKey,
+            isAvailable: () =>
+                WalkthroughStep.isKeyMountedWithSize(_wkAdherenceKey),
+            title: 'Adherence Report',
+            description:
+                'Track your taken, skipped, and missed doses over time, and review your adherence trends anytime.',
+            borderRadius: 18,
           ),
         ];
       case 2:
         return [
           WalkthroughStep(
             targetKey: _wkChatFilterKey,
-            title: 'Personalized Context',
+            title: 'Topic Filter',
             description:
-                'Filter topics or toggle My meds so answers adapt to your schedule.',
+                'Filter guidance by Dermatology, Medications, or All topics.',
             borderRadius: 18,
           ),
           WalkthroughStep(
-            targetKey: _wkChatInputKey,
-            title: 'AI Health Assistant',
+            targetKey: _wkChatMyMedsKey,
+            title: 'My meds Toggle',
             description:
-                'Ask about first aid, medication doubts, or follow up on your skin results.',
-            borderRadius: 28,
+                'Turn on to let CareSense AI check your active medications.',
+            borderRadius: 99,
           ),
         ];
       case 3:
@@ -567,9 +581,9 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           WalkthroughStep(
             targetKey: _wkProfilePrefsKey,
-            title: 'Controls & Replay',
+            title: 'Records, Theme & Replay',
             description:
-                'Manage reminders, switch themes, or replay this walkthrough anytime.',
+                'Manage reminders, switch Dark Mode, or replay this tour anytime from App Walkthrough.',
             borderRadius: 20,
           ),
         ];
@@ -806,7 +820,9 @@ class _HomeScreenState extends State<HomeScreen> {
         child: MedsCalendarScreen(
           focusTarget: _medFocusTarget,
           adherenceCardKey: _wkAdherenceKey,
-          scanPrescriptionKey: _wkScanRxKey,
+          medsEmptyAddPrescriptionKey: _wkMedsEmptyAddRxKey,
+          medsPopulatedAddPrescriptionKey: _wkMedsPopulatedAddRxKey,
+          scheduleCardKey: _wkMedsScheduleCardKey,
           onAskAI: ({prompt, category, attachMeds = false}) {
             _openChatWithContext(
               prompt: prompt,
@@ -828,6 +844,7 @@ class _HomeScreenState extends State<HomeScreen> {
           refreshToken: _chatRefreshToken,
           filterBarKey: _wkChatFilterKey,
           chatInputKey: _wkChatInputKey,
+          myMedsToggleKey: _wkChatMyMedsKey,
         ),
       ),
       _KeepAliveTab(

@@ -61,6 +61,9 @@ class MedsCalendarScreen extends StatefulWidget {
   final MedFocusTarget? focusTarget;
   final GlobalKey? adherenceCardKey;
   final GlobalKey? scanPrescriptionKey;
+  final GlobalKey? medsEmptyAddPrescriptionKey;
+  final GlobalKey? medsPopulatedAddPrescriptionKey;
+  final GlobalKey? scheduleCardKey;
 
   const MedsCalendarScreen({
     super.key,
@@ -69,6 +72,9 @@ class MedsCalendarScreen extends StatefulWidget {
     this.focusTarget,
     this.adherenceCardKey,
     this.scanPrescriptionKey,
+    this.medsEmptyAddPrescriptionKey,
+    this.medsPopulatedAddPrescriptionKey,
+    this.scheduleCardKey,
   });
 
   @override
@@ -1901,7 +1907,8 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
           ),
           const SizedBox(height: 18),
           ElevatedButton(
-            key: widget.scanPrescriptionKey,
+            key: widget.medsEmptyAddPrescriptionKey ??
+                widget.scanPrescriptionKey,
             onPressed: _openAddPrescription,
             style: ElevatedButton.styleFrom(
               backgroundColor: _isDarkOf(context)
@@ -1984,6 +1991,7 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
     final nonEmptySlots = NotificationService.validSlots
         .where((s) => grouped[s]!.isNotEmpty)
         .toList();
+    bool didAttachScheduleKey = false;
 
     for (int sIdx = 0; sIdx < nonEmptySlots.length; sIdx++) {
       final slot = nonEmptySlots[sIdx];
@@ -2135,15 +2143,29 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           for (int i = 0; i < entries.length; i++) ...[
-                            _TactilePress(
-                              child: _buildTimelineMedRow(
-                                med: entries[i].med,
-                                slot: slot,
-                                doseAmount: entries[i].doseAmount,
-                                timeStr: entries[i].timeStr,
-                                isSelectedFuture: isSelectedFuture,
-                                isSlotHighlighted: _highlightedSlotKey == slot,
-                              ),
+                            Builder(
+                              builder: (_) {
+                                final card = _TactilePress(
+                                  child: _buildTimelineMedRow(
+                                    med: entries[i].med,
+                                    slot: slot,
+                                    doseAmount: entries[i].doseAmount,
+                                    timeStr: entries[i].timeStr,
+                                    isSelectedFuture: isSelectedFuture,
+                                    isSlotHighlighted:
+                                        _highlightedSlotKey == slot,
+                                  ),
+                                );
+                                if (!didAttachScheduleKey &&
+                                    widget.scheduleCardKey != null) {
+                                  didAttachScheduleKey = true;
+                                  return KeyedSubtree(
+                                    key: widget.scheduleCardKey,
+                                    child: card,
+                                  );
+                                }
+                                return card;
+                              },
                             ),
                             if (i < entries.length - 1)
                               const SizedBox(height: 10),
@@ -2851,7 +2873,8 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
             ? null
             : (isDark
                 ? DecoratedBox(
-                    key: widget.scanPrescriptionKey,
+                    key: widget.medsPopulatedAddPrescriptionKey ??
+                        widget.scanPrescriptionKey,
                     decoration: BoxDecoration(
                       gradient: _dkEmeraldGradient,
                       borderRadius: BorderRadius.circular(99),
@@ -2897,7 +2920,8 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                     ),
                   )
                 : FloatingActionButton.extended(
-                    key: widget.scanPrescriptionKey,
+                    key: widget.medsPopulatedAddPrescriptionKey ??
+                        widget.scanPrescriptionKey,
                     onPressed: _openAddPrescription,
                     backgroundColor: _p.inkPrimary,
                     foregroundColor: _p.surface,

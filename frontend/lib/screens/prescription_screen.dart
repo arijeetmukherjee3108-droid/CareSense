@@ -12,6 +12,7 @@ import 'package:frontend/core/user_storage.dart';
 import 'package:frontend/services/medication_safety_checker.dart';
 import 'package:frontend/services/notification_service.dart';
 import 'package:frontend/services/sync_service.dart';
+import 'package:frontend/widgets/app_walkthrough_overlay.dart';
 import 'package:frontend/widgets/care_sense_toast.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
@@ -286,12 +287,56 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
   Map<String, String> _savedDefaultSlotTimes =
       Map<String, String>.from(NotificationService.defaultSlotTimes);
 
+  // Contextual first-visit walkthrough keys & controller.
+  final GlobalKey _wkUploadKey = GlobalKey();
+  final GlobalKey _wkReviewHeaderKey = GlobalKey();
+  final GlobalKey _wkSaveKey = GlobalKey();
+  late final AppWalkthroughController _walkthroughController;
+
   @override
   void initState() {
     super.initState();
     _image = widget.initialImage;
+    _walkthroughController = AppWalkthroughController(
+      contextProvider: () => context,
+    );
     _loadDefaultSlotTimes();
     _loadHealthProfile();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _maybeStartPageWalkthrough();
+    });
+  }
+
+  Future<void> _maybeStartPageWalkthrough() async {
+    final userId = await WalkthroughService.currentUserId();
+    final shouldShow = await WalkthroughService.shouldShowForTab(
+      'prescription',
+      userId: userId,
+    );
+    if (!shouldShow || !mounted) return;
+    await Future<void>.delayed(const Duration(milliseconds: 220));
+    if (!mounted) return;
+    await _walkthroughController.startTabTour(
+      userId: userId,
+      tabKey: 'prescription',
+      tabLabel: 'Scan Rx',
+      steps: [
+        WalkthroughStep(
+          targetKey: _wkUploadKey,
+          title: 'Scan a Prescription',
+          description:
+              'Upload or snap a clear photo of your prescription, then tap Extract Medications to pull medicines and timings automatically.',
+          borderRadius: 18,
+        ),
+        WalkthroughStep(
+          candidateKeys: [_wkSaveKey, _wkReviewHeaderKey],
+          title: 'Review or Add Manually',
+          description:
+              'Double-check extracted doses here, or tap + Add to enter a medicine yourself. Nothing is added to your schedule until you save.',
+          borderRadius: 16,
+        ),
+      ],
+    );
   }
 
   Future<void> _loadHealthProfile() async {
@@ -353,6 +398,7 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
 
   @override
   void dispose() {
+    _walkthroughController.dispose();
     for (final med in _draftMeds) {
       med.dispose();
     }
@@ -2313,8 +2359,10 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     // Hero Photo Frame (empty dropzone OR zoomable preview + Change photo pill)
-                    if (_image == null)
-                      _PressScaleTile(
+                    KeyedSubtree(
+                      key: _wkUploadKey,
+                      child: _image == null
+                          ? _PressScaleTile(
                         pressedScale: 0.98,
                         onTap: () {
                           HapticFeedback.selectionClick();
@@ -2440,8 +2488,7 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                           ),
                         ),
                       )
-                    else
-                      Container(
+                          : Container(
                         width: double.infinity,
                         height: 220,
                         decoration: BoxDecoration(
@@ -2580,6 +2627,7 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                           ),
                         ),
                       ),
+                    ),
                     const SizedBox(height: 10),
 
                     // Borderless Gemini Free Tier privacy caption
@@ -2754,6 +2802,7 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
 
                     // Review Medications section header
                     Row(
+                      key: _wkReviewHeaderKey,
                       children: [
                         Expanded(
                           child: Text(
@@ -2915,6 +2964,7 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
                     child: SizedBox(
+                      key: _wkSaveKey,
                       width: double.infinity,
                       height: 54,
                       child: isDark

@@ -1,9 +1,15 @@
+import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/core/user_storage.dart';
 import 'package:frontend/screens/home_screen.dart';
+import 'package:frontend/screens/meds_calendar_screen.dart';
+import 'package:frontend/screens/prescription_screen.dart';
 import 'package:frontend/screens/profile_screen.dart';
+import 'package:frontend/screens/result_screen.dart';
+import 'package:frontend/screens/screening_screen.dart';
 import 'package:frontend/widgets/app_walkthrough_overlay.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -149,6 +155,12 @@ Widget _wrapInApp(
   );
 }
 
+Future<void> _pumpWalkthroughSettle(WidgetTester tester) async {
+  for (int i = 0; i < 8; i++) {
+    await tester.pump(const Duration(milliseconds: 90));
+  }
+}
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -199,6 +211,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(await harnessKey.currentState!.maybeStartCurrentTab(), isTrue);
+    await _pumpWalkthroughSettle(tester);
     await tester.pumpAndSettle();
 
     expect(find.text('Home · 1/3'), findsOneWidget);
@@ -206,11 +219,13 @@ void main() {
     expect(find.text('Next'), findsOneWidget);
 
     await tester.tap(find.text('Next'));
+    await _pumpWalkthroughSettle(tester);
     await tester.pumpAndSettle();
     expect(find.text('Home · 2/3'), findsOneWidget);
     expect(find.text('Skin Spot Check'), findsOneWidget);
 
     await tester.tap(find.text('Next'));
+    await _pumpWalkthroughSettle(tester);
     await tester.pumpAndSettle();
     expect(find.text('Home · 3/3'), findsOneWidget);
     expect(find.text('Health Profile'), findsOneWidget);
@@ -230,6 +245,7 @@ void main() {
     harnessKey.currentState!.switchTab(1);
     await tester.pumpAndSettle();
     expect(await harnessKey.currentState!.maybeStartCurrentTab(), isTrue);
+    await _pumpWalkthroughSettle(tester);
     await tester.pumpAndSettle();
     expect(find.text('Meds · 1/2'), findsOneWidget);
     expect(find.text('Track Adherence'), findsOneWidget);
@@ -306,10 +322,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await harnessKey.currentState!.maybeStartCurrentTab();
-    await tester.pump(const Duration(milliseconds: 150));
-    await tester.pump(const Duration(milliseconds: 150));
-    await tester.pump(const Duration(milliseconds: 150));
-    await tester.pump(const Duration(milliseconds: 150));
+    await _pumpWalkthroughSettle(tester);
     await tester.pumpAndSettle();
 
     expect(find.text('Home · 1/3'), findsOneWidget);
@@ -421,15 +434,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump(const Duration(milliseconds: 400));
+    await _pumpWalkthroughSettle(tester);
 
     expect(find.byType(AppWalkthroughOverlay), findsOneWidget);
     expect(find.text('Home · 1/3'), findsOneWidget);
     expect(tester.takeException(), isNull);
-
-    // Let any 120ms stability measurement retry finish before teardown.
-    await tester.pump(const Duration(milliseconds: 200));
-    await tester.pump(const Duration(milliseconds: 200));
-    await tester.pump(const Duration(milliseconds: 200));
 
     final uid = await WalkthroughService.currentUserId();
     final prefs = await SharedPreferences.getInstance();
@@ -437,5 +446,532 @@ void main() {
     for (final tab in WalkthroughService.allTabKeys) {
       expect(prefs.getBool(WalkthroughService.seenKey(uid, tab)), isFalse);
     }
+  });
+
+  testWidgets(
+      'Dynamic Meds walkthrough targets centered Add Prescription with 0 meds, skips schedule, and shows Adherence Report on 2/2',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    SharedPreferences.setMockInitialValues({});
+    await WalkthroughService.enableForUser('u_empty');
+
+    final emptyAddKey = GlobalKey();
+    final populatedAddKey = GlobalKey();
+    final scheduleKey = GlobalKey();
+    final adherenceKey = GlobalKey();
+    late AppWalkthroughController controller;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (ctx) {
+            controller = AppWalkthroughController(contextProvider: () => ctx);
+            return MedsCalendarScreen(
+              adherenceCardKey: adherenceKey,
+              medsEmptyAddPrescriptionKey: emptyAddKey,
+              medsPopulatedAddPrescriptionKey: populatedAddKey,
+              scheduleCardKey: scheduleKey,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await controller.startTabTour(
+      userId: 'u_empty',
+      tabKey: 'meds',
+      tabLabel: 'Meds',
+      enablePulse: false,
+      steps: [
+        WalkthroughStep(
+          candidateKeys: [populatedAddKey, emptyAddKey],
+          title: 'Add Prescription',
+          description: 'Upload your first prescription.',
+        ),
+        WalkthroughStep(
+          targetKey: scheduleKey,
+          isAvailable: () => WalkthroughStep.isKeyMountedWithSize(scheduleKey),
+          title: 'Schedule & Dose Logging',
+          description: 'Tap a dose to mark status.',
+        ),
+        WalkthroughStep(
+          targetKey: adherenceKey,
+          isAvailable: () => WalkthroughStep.isKeyMountedWithSize(adherenceKey),
+          title: 'Adherence Report',
+          description:
+              'Track your taken, skipped, and missed doses over time, and review your adherence trends anytime.',
+          borderRadius: 18,
+        ),
+      ],
+    );
+    for (int i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+
+    // Conditional schedule step skipped cleanly -> 2 steps total (1/2 -> 2/2).
+    expect(find.text('Meds · 1/2'), findsOneWidget);
+    final overlay = tester.widget<AppWalkthroughOverlay>(
+      find.byType(AppWalkthroughOverlay),
+    );
+    final emptyBox =
+        emptyAddKey.currentContext!.findRenderObject()! as RenderBox;
+    final emptyRect = emptyBox.localToGlobal(Offset.zero) & emptyBox.size;
+    expect(overlay.targetRect, isNotNull);
+    expect((overlay.targetRect!.center.dy - emptyRect.center.dy).abs(), lessThan(4));
+    expect(populatedAddKey.currentContext, isNull);
+
+    // Advance to step 2/2 -> Adherence Report targeting adherenceKey.
+    await tester.tap(find.text('Next'));
+    for (int i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    expect(find.text('Meds · 2/2'), findsOneWidget);
+    expect(find.text('Adherence Report'), findsOneWidget);
+    expect(find.text('Got it'), findsOneWidget);
+    final step2Overlay = tester.widget<AppWalkthroughOverlay>(
+      find.byType(AppWalkthroughOverlay),
+    );
+    final adherenceBox =
+        adherenceKey.currentContext!.findRenderObject()! as RenderBox;
+    final adherenceRect =
+        adherenceBox.localToGlobal(Offset.zero) & adherenceBox.size;
+    expect(step2Overlay.targetRect, isNotNull);
+    expect(
+      (step2Overlay.targetRect!.center.dy - adherenceRect.center.dy).abs(),
+      lessThan(4),
+    );
+    // Tooltip must sit cleanly below the Adherence card.
+    final tooltipRect = tester.getRect(find.text('Adherence Report'));
+    expect(tooltipRect.top, greaterThan(adherenceRect.bottom));
+    expect(tester.takeException(), isNull);
+    controller.dispose();
+  });
+
+  testWidgets(
+      'Dynamic Meds walkthrough has 3 steps with >=1 meds (Add Prescription -> Schedule -> Adherence Report)',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final today = DateTime(2026, 12, 28);
+    SharedPreferences.setMockInitialValues({
+      UserStorage.key('saved_medications'): jsonEncode([
+        {
+          'id': 'med-wk-1',
+          'name': 'Paracetamol',
+          'dosage': '500 mg',
+          'schedule_type': 'daily',
+          'slot_doses': {'morning': '1'},
+          'meal_timing': 'after_meal',
+          'duration_days': 5,
+          'start_date': '2026-12-28',
+        },
+      ]),
+    });
+    await WalkthroughService.enableForUser('u_pop');
+
+    final emptyAddKey = GlobalKey();
+    final populatedAddKey = GlobalKey();
+    final scheduleKey = GlobalKey();
+    final adherenceKey = GlobalKey();
+    late AppWalkthroughController controller;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (ctx) {
+            controller = AppWalkthroughController(contextProvider: () => ctx);
+            return MedsCalendarScreen(
+              nowOverride: today,
+              adherenceCardKey: adherenceKey,
+              medsEmptyAddPrescriptionKey: emptyAddKey,
+              medsPopulatedAddPrescriptionKey: populatedAddKey,
+              scheduleCardKey: scheduleKey,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await controller.startTabTour(
+      userId: 'u_pop',
+      tabKey: 'meds',
+      tabLabel: 'Meds',
+      enablePulse: false,
+      steps: [
+        WalkthroughStep(
+          candidateKeys: [populatedAddKey, emptyAddKey],
+          title: 'Add Prescription',
+          description: 'Add another prescription anytime.',
+        ),
+        WalkthroughStep(
+          targetKey: scheduleKey,
+          isAvailable: () => WalkthroughStep.isKeyMountedWithSize(scheduleKey),
+          title: 'Schedule & Dose Logging',
+          description: 'Tap a dose to mark status.',
+        ),
+        WalkthroughStep(
+          targetKey: adherenceKey,
+          isAvailable: () => WalkthroughStep.isKeyMountedWithSize(adherenceKey),
+          title: 'Adherence Report',
+          description:
+              'Track your taken, skipped, and missed doses over time, and review your adherence trends anytime.',
+          borderRadius: 18,
+        ),
+      ],
+    );
+    for (int i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+
+    expect(find.text('Meds · 1/3'), findsOneWidget);
+    final overlay = tester.widget<AppWalkthroughOverlay>(
+      find.byType(AppWalkthroughOverlay),
+    );
+    final fabBox =
+        populatedAddKey.currentContext!.findRenderObject()! as RenderBox;
+    final fabRect = fabBox.localToGlobal(Offset.zero) & fabBox.size;
+    expect(overlay.targetRect, isNotNull);
+    expect((overlay.targetRect!.center.dy - fabRect.center.dy).abs(), lessThan(4));
+    expect(emptyAddKey.currentContext, isNull);
+
+    // Advance to step 2/3 -> Back button appears and Schedule card is targeted.
+    await tester.tap(find.text('Next'));
+    for (int i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    expect(find.text('Meds · 2/3'), findsOneWidget);
+    expect(find.text('Schedule & Dose Logging'), findsOneWidget);
+    expect(find.text('Back'), findsOneWidget);
+    final step2Overlay = tester.widget<AppWalkthroughOverlay>(
+      find.byType(AppWalkthroughOverlay),
+    );
+    expect(step2Overlay.targetRect, isNotNull);
+    // Must target ONLY the single first medication card (not the full timeline).
+    expect(step2Overlay.targetRect!.height, lessThan(220));
+
+    // Advance to step 3/3 -> Adherence Report targeting adherenceKey.
+    await tester.tap(find.text('Next'));
+    for (int i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    expect(find.text('Meds · 3/3'), findsOneWidget);
+    expect(find.text('Adherence Report'), findsOneWidget);
+    expect(find.text('Got it'), findsOneWidget);
+    final step3Overlay = tester.widget<AppWalkthroughOverlay>(
+      find.byType(AppWalkthroughOverlay),
+    );
+    final adherenceBox =
+        adherenceKey.currentContext!.findRenderObject()! as RenderBox;
+    final adherenceRect =
+        adherenceBox.localToGlobal(Offset.zero) & adherenceBox.size;
+    expect(step3Overlay.targetRect, isNotNull);
+    expect(
+      (step3Overlay.targetRect!.center.dy - adherenceRect.center.dy).abs(),
+      lessThan(4),
+    );
+    final tooltipRect = tester.getRect(find.text('Adherence Report'));
+    expect(tooltipRect.top, greaterThan(adherenceRect.bottom));
+
+    // Back returns to step 2/3.
+    await tester.tap(find.text('Back'));
+    for (int i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    expect(find.text('Meds · 2/3'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    controller.dispose();
+  });
+
+  testWidgets(
+      'Per-page contextual walkthroughs trigger once per user on Screening, Prescription, and Result screens',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    SharedPreferences.setMockInitialValues({});
+    await WalkthroughService.enableForUser('local');
+
+    // ScreeningScreen contextual tour
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.light(),
+        darkTheme: ThemeData.dark(),
+        themeMode: ThemeMode.dark,
+        home: const ScreeningScreen(),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    await _pumpWalkthroughSettle(tester);
+    expect(find.text('Spot Check · 1/3'), findsOneWidget);
+    expect(find.text('Capture Spot Photo'), findsOneWidget);
+    await tester.tap(find.text('Skip'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(await WalkthroughService.shouldShowForTab('screening', userId: 'local'), isFalse);
+
+    // PrescriptionScreen contextual tour
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.light(),
+        darkTheme: ThemeData.dark(),
+        themeMode: ThemeMode.light,
+        home: const PrescriptionScreen(),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    await _pumpWalkthroughSettle(tester);
+    expect(find.text('Scan Rx · 1/2'), findsOneWidget);
+    expect(find.text('Scan a Prescription'), findsOneWidget);
+    await tester.tap(find.text('Next'));
+    await _pumpWalkthroughSettle(tester);
+    expect(find.text('Scan Rx · 2/2'), findsOneWidget);
+    expect(find.text('Review or Add Manually'), findsOneWidget);
+    await tester.tap(find.text('Skip'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(await WalkthroughService.shouldShowForTab('prescription', userId: 'local'), isFalse);
+
+    // ResultScreen contextual tour (skips Grad-CAM step cleanly when no heatmap)
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.light(),
+        darkTheme: ThemeData.dark(),
+        themeMode: ThemeMode.dark,
+        home: const ResultScreen(
+          prediction: 'nv',
+          confidence: 0.9,
+          riskTier: 'Low/Moderate',
+          message: 'Screening summary',
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    await _pumpWalkthroughSettle(tester);
+    expect(find.text('Result · 1/2'), findsOneWidget);
+    expect(find.text('Confidence & Risk Summary'), findsOneWidget);
+    await tester.tap(find.text('Skip'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(await WalkthroughService.shouldShowForTab('result', userId: 'local'), isFalse);
+
+    // resetForReplay resets all 7 keys (4 main tabs + 3 contextual pages).
+    await WalkthroughService.resetForReplay('local');
+    for (final key in WalkthroughService.allTabKeys) {
+      expect(await WalkthroughService.shouldShowForTab(key, userId: 'local'), isTrue);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Bottom-right Add Prescription FAB inside horizontal PageView never triggers leftward auto-scroll or X shift',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final pageController = PageController(initialPage: 1);
+    addTearDown(pageController.dispose);
+    final fabKey = GlobalKey();
+    late AppWalkthroughController controller;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.light(),
+        home: Builder(
+          builder: (ctx) {
+            controller = AppWalkthroughController(contextProvider: () => ctx);
+            return PageView(
+              controller: pageController,
+              children: [
+                const Scaffold(body: Center(child: Text('Home'))),
+                Scaffold(
+                  floatingActionButton: FloatingActionButton.extended(
+                    key: fabKey,
+                    onPressed: () {},
+                    label: const Text('Add Prescription'),
+                  ),
+                  body: const Center(child: Text('Meds')),
+                ),
+                const Scaffold(body: Center(child: Text('Chat'))),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(pageController.page, 1.0);
+
+    await controller.startTabTour(
+      userId: 'u_pv',
+      tabKey: 'meds',
+      tabLabel: 'Meds',
+      enablePulse: false,
+      steps: [
+        WalkthroughStep(
+          targetKey: fabKey,
+          title: 'Add Prescription',
+          description: 'Upload a prescription photo.',
+        ),
+      ],
+    );
+    for (int i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 90));
+    }
+
+    // Horizontal PageView must NOT have scrolled left!
+    expect(pageController.page, 1.0);
+    final overlay = tester.widget<AppWalkthroughOverlay>(
+      find.byType(AppWalkthroughOverlay),
+    );
+    final fabBox = fabKey.currentContext!.findRenderObject()! as RenderBox;
+    final fabRect = fabBox.localToGlobal(Offset.zero) & fabBox.size;
+    expect(overlay.targetRect, isNotNull);
+    expect((overlay.targetRect!.left - fabRect.left).abs(), lessThan(1.0));
+    expect((overlay.targetRect!.top - fabRect.top).abs(), lessThan(1.0));
+    expect((overlay.targetRect!.width - fabRect.width).abs(), lessThan(1.0));
+    expect((overlay.targetRect!.height - fabRect.height).abs(), lessThan(1.0));
+    expect(tester.takeException(), isNull);
+    controller.dispose();
+  });
+
+  testWidgets(
+      'Walkthrough hides initial center fallback while resolving and never resets targetRect to null on Next/Back',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final key1 = GlobalKey();
+    final key2 = GlobalKey();
+    late AppWalkthroughController controller;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (ctx) {
+            controller = AppWalkthroughController(contextProvider: () => ctx);
+            return Scaffold(
+              body: Column(
+                children: [
+                  const SizedBox(height: 60),
+                  Container(key: key1, height: 60, width: 200, color: Colors.green),
+                  const Spacer(),
+                  Container(key: key2, height: 60, width: 200, color: Colors.blue),
+                  const SizedBox(height: 120),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await controller.startTabTour(
+      userId: 'u_no_flash',
+      tabKey: 'home',
+      tabLabel: 'Home',
+      enablePulse: false,
+      steps: [
+        WalkthroughStep(
+          targetKey: key1,
+          title: 'First Target',
+          description: 'Top target description.',
+        ),
+        WalkthroughStep(
+          targetKey: key2,
+          title: 'Second Target',
+          description: 'Bottom target description.',
+        ),
+      ],
+    );
+
+    // Frame 1 immediately after startTabTour: resolving -> hidden, NO center tooltip.
+    await tester.pump();
+    final initialOverlay = tester.widget<AppWalkthroughOverlay>(
+      find.byType(AppWalkthroughOverlay),
+    );
+    expect(initialOverlay.isResolvingTarget, isTrue);
+    expect(initialOverlay.targetRect, isNull);
+    expect(find.text('First Target'), findsNothing);
+    final initialOpacity = tester.widget<AnimatedOpacity>(
+      find.descendant(
+        of: find.byType(AppWalkthroughOverlay),
+        matching: find.byType(AnimatedOpacity),
+      ),
+    );
+    expect(initialOpacity.opacity, 0.0);
+
+    // Settle measurement + fade-in.
+    for (int i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    final settledOverlay = tester.widget<AppWalkthroughOverlay>(
+      find.byType(AppWalkthroughOverlay),
+    );
+    expect(settledOverlay.isResolvingTarget, isFalse);
+    expect(settledOverlay.targetRect, isNotNull);
+    expect(find.text('First Target'), findsOneWidget);
+    final settledOpacity = tester.widget<AnimatedOpacity>(
+      find.descendant(
+        of: find.byType(AppWalkthroughOverlay),
+        matching: find.byType(AnimatedOpacity),
+      ),
+    );
+    expect(settledOpacity.opacity, 1.0);
+
+    // Tap Next: targetRect must NEVER drop to null while Step 2 resolves!
+    await tester.tap(find.text('Next'));
+    await tester.pump();
+    final midTransitionOverlay = tester.widget<AppWalkthroughOverlay>(
+      find.byType(AppWalkthroughOverlay),
+    );
+    expect(midTransitionOverlay.targetRect, isNotNull);
+
+    // Pump mid-glide and verify completion on Step 2.
+    await tester.pump(const Duration(milliseconds: 120));
+    final duringGlide = tester.widget<AppWalkthroughOverlay>(
+      find.byType(AppWalkthroughOverlay),
+    );
+    expect(duringGlide.targetRect, isNotNull);
+
+    for (int i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    expect(find.text('Second Target'), findsOneWidget);
+    final step2Overlay = tester.widget<AppWalkthroughOverlay>(
+      find.byType(AppWalkthroughOverlay),
+    );
+    expect(step2Overlay.targetRect, isNotNull);
+    final key2Box = key2.currentContext!.findRenderObject()! as RenderBox;
+    final key2Rect = key2Box.localToGlobal(Offset.zero) & key2Box.size;
+    expect((step2Overlay.targetRect!.center.dy - key2Rect.center.dy).abs(), lessThan(4));
+
+    // Tap Back: targetRect stays non-null throughout return transition.
+    await tester.tap(find.text('Back'));
+    await tester.pump();
+    expect(
+      tester.widget<AppWalkthroughOverlay>(find.byType(AppWalkthroughOverlay)).targetRect,
+      isNotNull,
+    );
+    for (int i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+    expect(find.text('First Target'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    controller.dispose();
   });
 }

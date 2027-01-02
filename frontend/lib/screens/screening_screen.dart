@@ -11,6 +11,7 @@ import 'package:frontend/core/home_palette.dart';
 import 'package:frontend/core/user_storage.dart';
 import 'package:frontend/services/history_service.dart';
 import 'package:frontend/services/sync_service.dart';
+import 'package:frontend/widgets/app_walkthrough_overlay.dart';
 import 'package:frontend/widgets/care_sense_toast.dart';
 import 'package:frontend/widgets/squishy_card.dart';
 import 'package:http/http.dart' as http;
@@ -126,6 +127,12 @@ class _ScreeningScreenState extends State<ScreeningScreen>
   int _agePulseTick = 0;
   int _ctaPopTick = 0;
 
+  // Contextual first-visit walkthrough keys & controller.
+  final GlobalKey _wkPhotoKey = GlobalKey();
+  final GlobalKey _wkDetailsKey = GlobalKey();
+  final GlobalKey _wkHistoryKey = GlobalKey();
+  late final AppWalkthroughController _walkthroughController;
+
   bool get _reduceMotion =>
       MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
@@ -147,7 +154,50 @@ class _ScreeningScreenState extends State<ScreeningScreen>
     );
     SyncService.syncCompletedTick.addListener(_onProfileSyncUpdated);
     UserStorage.accountChangedTick.addListener(_onAccountChanged);
+    _walkthroughController = AppWalkthroughController(
+      contextProvider: () => context,
+    );
     _prefillFromHealthProfile();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _maybeStartPageWalkthrough();
+    });
+  }
+
+  Future<void> _maybeStartPageWalkthrough() async {
+    final userId = await WalkthroughService.currentUserId();
+    final shouldShow = await WalkthroughService.shouldShowForTab(
+      'screening',
+      userId: userId,
+    );
+    if (!shouldShow || !mounted) return;
+    await Future<void>.delayed(const Duration(milliseconds: 220));
+    if (!mounted) return;
+    await _walkthroughController.startTabTour(
+      userId: userId,
+      tabKey: 'screening',
+      tabLabel: 'Spot Check',
+      steps: [
+        WalkthroughStep(
+          targetKey: _wkPhotoKey,
+          title: 'Capture Spot Photo',
+          description: 'Take or upload a clear, well-lit photo of the spot.',
+          borderRadius: 18,
+        ),
+        WalkthroughStep(
+          targetKey: _wkDetailsKey,
+          title: 'Spot Details',
+          description:
+              'Age & Gender auto-fill from your profile — just pick the body location.',
+          borderRadius: 18,
+        ),
+        WalkthroughStep(
+          targetKey: _wkHistoryKey,
+          title: 'Screening History',
+          description: 'Review past screenings anytime.',
+          borderRadius: 99,
+        ),
+      ],
+    );
   }
 
   @override
@@ -166,6 +216,7 @@ class _ScreeningScreenState extends State<ScreeningScreen>
   @override
   void dispose() {
     _stopAgeRepeat();
+    _walkthroughController.dispose();
     SyncService.syncCompletedTick.removeListener(_onProfileSyncUpdated);
     UserStorage.accountChangedTick.removeListener(_onAccountChanged);
     _entranceController.dispose();
@@ -707,6 +758,7 @@ class _ScreeningScreenState extends State<ScreeningScreen>
             child: Tooltip(
               message: 'Recent Screenings',
               child: Container(
+                key: _wkHistoryKey,
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(
@@ -1782,12 +1834,18 @@ class _ScreeningScreenState extends State<ScreeningScreen>
                     const SizedBox(height: 10),
                     _buildStaggeredBlock(
                       index: 1,
-                      child: _buildPhotoCard(isDark),
+                      child: KeyedSubtree(
+                        key: _wkPhotoKey,
+                        child: _buildPhotoCard(isDark),
+                      ),
                     ),
                     const SizedBox(height: 14),
                     _buildStaggeredBlock(
                       index: 2,
-                      child: _buildSpotDetailsCard(isDark),
+                      child: KeyedSubtree(
+                        key: _wkDetailsKey,
+                        child: _buildSpotDetailsCard(isDark),
+                      ),
                     ),
                   ],
                 ),

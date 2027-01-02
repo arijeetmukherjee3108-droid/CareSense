@@ -177,10 +177,19 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.pump(const Duration(milliseconds: 300));
+    for (int i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 90));
+    }
 
     expect(find.byType(AppWalkthroughOverlay), findsOneWidget);
     expect(find.text('Meds · 1/2'), findsOneWidget);
+    expect(find.text('Add Prescription'), findsWidgets);
+    await tester.tap(find.text('Next'));
+    for (int i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 90));
+    }
+    expect(find.text('Meds · 2/2'), findsOneWidget);
+    expect(find.text('Adherence Report'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

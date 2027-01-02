@@ -551,29 +551,29 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     final subColor =
         isDark ? const Color(0xFF9A9AA6) : const Color(0xFF6C6E78);
     final inputBg =
-        isDark ? const Color(0xFF191A20) : const Color(0xFFFFFFFF);
+        isDark ? const Color(0xFF1E2029) : const Color(0xFFFFFFFF);
     final inputBorder =
-        isDark ? const Color(0xFF272933) : const Color(0xFFE2E0D6);
+        isDark ? const Color(0xFF2B2E3B) : const Color(0xFFE4E2D8);
     final focusBorder =
-        isDark ? const Color(0xFF5A5E70) : const Color(0xFF181A20);
+        isDark ? const Color(0xFF4ADE80) : const Color(0xFF1F6E43);
     final placeholderColor =
         isDark ? const Color(0xFF6C6E7C) : const Color(0xFF8A8C96);
     final ageBg =
-        isDark ? const Color(0xFF252730) : const Color(0xFFF0EFE8);
+        isDark ? const Color(0xFF252730) : const Color(0xFFECEFD9);
     final ageFg =
-        isDark ? const Color(0xFFD4D6E0) : const Color(0xFF3A3D45);
+        isDark ? const Color(0xFFD4D6E0) : const Color(0xFF1F6E43);
     final segTrackBg =
-        isDark ? const Color(0xFF191A20) : const Color(0xFFECEAE2);
+        isDark ? const Color(0xFF1E2029) : const Color(0xFFECEFD9);
     final segSelectedBg =
         isDark ? const Color(0xFFF2F3F7) : const Color(0xFFFFFFFF);
     final segSelectedFg =
         isDark ? const Color(0xFF121215) : const Color(0xFF18241D);
     final segUnselectedFg =
-        isDark ? const Color(0xFF9A9CA8) : const Color(0xFF646770);
+        isDark ? const Color(0xFF9A9CA8) : const Color(0xFF58695A);
     final bloodSelectedBg =
-        isDark ? const Color(0xFFF2F3F7) : const Color(0xFFE7F2EC);
+        isDark ? const Color(0xFF173325) : const Color(0xFFE6F0EA);
     final bloodSelectedFg =
-        isDark ? const Color(0xFF121215) : const Color(0xFF163829);
+        isDark ? const Color(0xFF4ADE80) : const Color(0xFF1F6E43);
     final bloodUnselectedBorder =
         isDark ? inputBorder : const Color(0xFFE4E2D8);
     final bloodUnselectedFg =
@@ -846,13 +846,12 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                                             : inputBg,
                                         borderRadius: BorderRadius.circular(12),
                                         border: selected
-                                            ? (isDark
-                                                ? null
-                                                : Border.all(
-                                                    color:
-                                                        const Color(0xFF2D6A4F),
-                                                    width: 1.2,
-                                                  ))
+                                            ? Border.all(
+                                                color: isDark
+                                                    ? const Color(0xFF4ADE80)
+                                                    : const Color(0xFF1F6E43),
+                                                width: 1.2,
+                                              )
                                             : Border.all(
                                                 color: bloodUnselectedBorder,
                                                 width: 1.0,
@@ -1120,7 +1119,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
             statusBarColor: Colors.transparent,
             statusBarIconBrightness: Brightness.dark,
             statusBarBrightness: Brightness.light,
-            systemNavigationBarColor: Color(0xFFFAF9F4),
+            systemNavigationBarColor: Color(0xFFE5E8CE),
             systemNavigationBarIconBrightness: Brightness.dark,
             systemNavigationBarDividerColor: Colors.transparent,
             systemNavigationBarContrastEnforced: false,
@@ -1131,7 +1130,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
       value: overlayStyle,
       child: Scaffold(
         backgroundColor:
-            isDark ? const Color(0xFF121215) : const Color(0xFFFAF9F4),
+            isDark ? const Color(0xFF121215) : const Color(0xFFE5E8CE),
         body: SafeArea(
           bottom: false,
           child: _isLoading
@@ -1342,15 +1341,15 @@ class _SelectablePillChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final selectedBg =
-        isDark ? const Color(0xFFF2F3F7) : const Color(0xFFE7F2EC);
+        isDark ? const Color(0xFF173325) : const Color(0xFFE6F0EA);
     final selectedFg =
-        isDark ? const Color(0xFF121215) : const Color(0xFF163829);
+        isDark ? const Color(0xFF4ADE80) : const Color(0xFF1F6E43);
     final selectedCheck =
-        isDark ? const Color(0xFF121215) : const Color(0xFF2D6A4F);
+        isDark ? const Color(0xFF4ADE80) : const Color(0xFF1F6E43);
     final unselectedBg =
-        isDark ? const Color(0xFF191A20) : const Color(0xFFFFFFFF);
+        isDark ? const Color(0xFF1E2029) : const Color(0xFFFFFFFF);
     final unselectedBorder =
-        isDark ? const Color(0xFF282A34) : const Color(0xFFE4E2D8);
+        isDark ? const Color(0xFF2B2E3B) : const Color(0xFFE4E2D8);
     final unselectedFg =
         isDark ? const Color(0xFFB0B2BF) : const Color(0xFF444750);
 
@@ -1365,12 +1364,12 @@ class _SelectablePillChip extends StatelessWidget {
           color: selected ? selectedBg : unselectedBg,
           borderRadius: BorderRadius.circular(999),
           border: selected
-              ? (isDark
-                  ? null
-                  : Border.all(
-                      color: const Color(0xFF2D6A4F),
-                      width: 1.2,
-                    ))
+              ? Border.all(
+                  color: isDark
+                      ? const Color(0xFF4ADE80)
+                      : const Color(0xFF1F6E43),
+                  width: 1.2,
+                )
               : Border.all(
                   color: unselectedBorder,
                   width: 1.0,
@@ -1422,7 +1421,7 @@ class _AddCustomChip extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
         decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF14151A) : const Color(0xFFFAF9F4),
+          color: isDark ? const Color(0xFF1E2029) : const Color(0xFFFFFFFF),
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
             color: isDark ? const Color(0xFF3C3F4E) : const Color(0xFFCBC8BC),
@@ -1627,6 +1626,8 @@ class _TactileCoralButtonState extends State<_TactileCoralButton> {
         isDark ? const Color(0xFF22242C) : const Color(0xFFE6E4DC);
     final Color disabledFg =
         isDark ? const Color(0xFF686B78) : const Color(0xFF9A9CA6);
+    final Color darkEnabledBg =
+        _pressed ? const Color(0xFF196E41) : const Color(0xFF1E844E);
     final Color lightEnabledBg =
         _pressed ? const Color(0xFF24342B) : const Color(0xFF18241D);
 
@@ -1650,16 +1651,7 @@ class _TactileCoralButtonState extends State<_TactileCoralButton> {
           decoration: BoxDecoration(
             color: isDisabled
                 ? disabledBg
-                : (isDark ? null : lightEnabledBg),
-            gradient: (isDark && !isDisabled)
-                ? LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: _pressed
-                        ? const [Color(0xFF23965A), Color(0xFF1A7746)]
-                        : const [Color(0xFF28A866), Color(0xFF1E8750)],
-                  )
-                : null,
+                : (isDark ? darkEnabledBg : lightEnabledBg),
             borderRadius: BorderRadius.circular(16),
             boxShadow: isDisabled
                 ? const []
