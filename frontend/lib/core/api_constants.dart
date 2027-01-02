@@ -4,8 +4,15 @@ class ApiConstants {
   /// Override at compile time via `--dart-define=API_BASE_URL=https://...`
   static const String defaultBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://127.0.0.1:8000',
+    defaultValue:
+        'https://arijeetmukherjee3108-droid--caresense-api-fastapi-app.us-east.modal.run',
   );
+
+  /// Standard timeout for lightweight sync/profile endpoints (handles cold starts).
+  static const Duration syncTimeout = Duration(seconds: 30);
+
+  /// Extended timeout for ML, OCR, and RAG chat endpoints on serverless cold starts.
+  static const Duration mlTimeout = Duration(seconds: 60);
 
   static String baseUrl = defaultBaseUrl;
 
@@ -25,16 +32,11 @@ class ApiConstants {
 
   static Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
-    baseUrl = prefs.getString('custom_backend_url') ?? defaultBaseUrl;
-  }
-
-  static Future<void> updateBaseUrl(String newUrl) async {
-    var trimmed = newUrl.trim();
-    if (trimmed.endsWith('/')) {
-      trimmed = trimmed.substring(0, trimmed.length - 1);
+    // Clear any legacy custom backend URL saved by old Developer Settings so
+    // existing installs never stay stuck on a stale local/LAN/tunnel address.
+    if (prefs.containsKey('custom_backend_url')) {
+      await prefs.remove('custom_backend_url');
     }
-    baseUrl = trimmed;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('custom_backend_url', trimmed);
+    baseUrl = defaultBaseUrl;
   }
 }

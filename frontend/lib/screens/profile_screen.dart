@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:frontend/core/api_constants.dart';
 import 'package:frontend/core/app_routes.dart';
 import 'package:frontend/core/home_palette.dart';
 import 'package:frontend/core/user_storage.dart';
@@ -853,113 +852,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  void _showDeveloperDialog() {
-    final controller = TextEditingController(text: ApiConstants.baseUrl);
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) {
-        final isDark = Theme.of(dialogContext).brightness == Brightness.dark;
-        return AlertDialog(
-          backgroundColor: isDark ? const Color(0xFF1E2029) : _p.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: isDark
-                ? const BorderSide(color: Color(0xFF2B2E3B))
-                : BorderSide.none,
-          ),
-          title: Text(
-            'Developer Settings',
-            style: TextStyle(
-              color: isDark ? const Color(0xFFF4F5F8) : _p.inkPrimary,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          content: TextField(
-            controller: controller,
-            style: TextStyle(
-              color: isDark ? Colors.white : _p.inkPrimary,
-            ),
-            decoration: InputDecoration(
-              labelText: 'API Base URL (Pinggy/Ngrok)',
-              labelStyle: isDark
-                  ? const TextStyle(color: Color(0xFFA8AAB8))
-                  : null,
-              hintText: 'https://...',
-              hintStyle: isDark
-                  ? const TextStyle(color: Color(0xFF7E8190))
-                  : null,
-              filled: isDark,
-              fillColor: isDark ? const Color(0xFF131419) : null,
-              border: isDark
-                  ? OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: Color(0xFF2B2E3B)),
-                    )
-                  : null,
-              enabledBorder: isDark
-                  ? OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(color: Color(0xFF2B2E3B)),
-                    )
-                  : null,
-              focusedBorder: isDark
-                  ? OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: const BorderSide(
-                        color: Color(0xFF2EB872),
-                        width: 1.2,
-                      ),
-                    )
-                  : null,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: Text(
-                'Cancel',
-                style: TextStyle(
-                  color: isDark ? const Color(0xFF9A9CA8) : _p.inkSecondary,
-                ),
-              ),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                await ApiConstants.updateBaseUrl(controller.text.trim());
-                SyncService.syncAll();
-                if (dialogContext.mounted) {
-                  Navigator.pop(dialogContext);
-                }
-                if (mounted) {
-                  CareSenseToast.show(
-                    context,
-                    'API URL updated',
-                    aboveBottomNav: true,
-                  );
-                }
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor:
-                    isDark ? const Color(0xFF2B2E3B) : _p.inkPrimary,
-                foregroundColor:
-                    isDark ? const Color(0xFFF4F5F8) : _p.surface,
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 10,
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              child: const Text('Save'),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
   Widget _buildHeader(BuildContext context, bool isDark) {
     final topPadding = MediaQuery.paddingOf(context).top;
     return Container(
@@ -1024,20 +916,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
       child: Row(
         children: [
-          GestureDetector(
-            onLongPress: _showDeveloperDialog,
-            child: Container(
-              width: 58,
-              height: 58,
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: isDark
-                      ? const Color(0xFF343848)
-                      : _p.accent.withValues(alpha: 0.45),
-                  width: isDark ? 1.5 : 2,
-                ),
+          Container(
+            width: 58,
+            height: 58,
+            padding: const EdgeInsets.all(2),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: isDark
+                    ? const Color(0xFF343848)
+                    : _p.accent.withValues(alpha: 0.45),
+                width: isDark ? 1.5 : 2,
+              ),
               ),
               child: CircleAvatar(
                 backgroundColor:
@@ -1054,7 +944,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             : _p.accentDeep,
                       )
                     : null,
-              ),
             ),
           ),
           const SizedBox(width: 14),

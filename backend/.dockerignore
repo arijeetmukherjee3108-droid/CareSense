@@ -1,0 +1,16 @@
+# Never bake secrets, local DBs, virtualenvs, or eval data into the Docker image
+.env
+.env.*
+!.env.example
+*firebase*adminsdk*.json
+serviceAccount*.json
+*.db
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+benchmarks/
+eval/
+data/
+temp_uploaded.jpg

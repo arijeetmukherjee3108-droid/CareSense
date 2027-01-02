@@ -72,7 +72,7 @@ class SyncService {
   static bool isValidUuid(String? id) =>
       id != null && _uuidV4Regex.hasMatch(id.trim());
 
-  static const Duration _defaultSyncTimeout = Duration(seconds: 12);
+  static const Duration _defaultSyncTimeout = ApiConstants.syncTimeout;
 
   /// Generic queued-execution helper used by [syncAll] so overlapping triggers
   /// never drop a pending write or leave [statusNotifier] stuck in `syncing`.
@@ -401,19 +401,19 @@ class SyncService {
         case 'GET':
           return http
               .get(uri, headers: headers)
-              .timeout(const Duration(seconds: 12));
+              .timeout(ApiConstants.syncTimeout);
         case 'POST':
           return http
               .post(uri, headers: headers, body: bodyStr)
-              .timeout(const Duration(seconds: 12));
+              .timeout(ApiConstants.syncTimeout);
         case 'PUT':
           return http
               .put(uri, headers: headers, body: bodyStr)
-              .timeout(const Duration(seconds: 12));
+              .timeout(ApiConstants.syncTimeout);
         case 'DELETE':
           return http
               .delete(uri, headers: headers)
-              .timeout(const Duration(seconds: 12));
+              .timeout(ApiConstants.syncTimeout);
         default:
           throw UnsupportedError('Unsupported HTTP method: $method');
       }
@@ -780,7 +780,7 @@ class SyncService {
             headers: const {'Content-Type': 'application/json'},
             body: jsonEncode({'email': cleaned}),
           )
-          .timeout(const Duration(seconds: 4));
+          .timeout(const Duration(seconds: 20));
       if (resp.statusCode == 200) {
         final decoded = jsonDecode(resp.body);
         if (decoded is Map<String, dynamic>) {

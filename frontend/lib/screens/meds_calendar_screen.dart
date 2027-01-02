@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:frontend/widgets/care_sense_toast.dart';
+import 'package:frontend/core/api_constants.dart';
 import 'package:frontend/core/app_routes.dart';
 import 'package:frontend/core/home_palette.dart';
 import 'package:frontend/core/user_storage.dart';
@@ -373,7 +374,7 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
     SyncResult result;
     try {
       result = await SyncService.syncAll().timeout(
-        const Duration(seconds: 12),
+        ApiConstants.syncTimeout,
       );
     } on TimeoutException {
       SyncService.statusNotifier.value = SyncState.offline;

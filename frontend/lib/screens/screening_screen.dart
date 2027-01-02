@@ -563,9 +563,10 @@ class _ScreeningScreenState extends State<ScreeningScreen>
         ..files.add(await http.MultipartFile.fromPath('file', _image!.path));
 
       final response = widget.httpClient != null
-          ? await widget.httpClient!.send(request)
-          : await request.send();
-      final respStr = await response.stream.bytesToString();
+          ? await widget.httpClient!.send(request).timeout(ApiConstants.mlTimeout)
+          : await request.send().timeout(ApiConstants.mlTimeout);
+      final respStr =
+          await response.stream.bytesToString().timeout(ApiConstants.mlTimeout);
 
       if (response.statusCode == 200) {
         final data = jsonDecode(respStr);

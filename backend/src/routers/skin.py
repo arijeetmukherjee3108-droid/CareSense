@@ -14,6 +14,7 @@ logger = logging.getLogger("caresense.skin")
 router = APIRouter(tags=["skin"])
 
 LABEL_CLASSES = ["akiec", "bcc", "bkl", "df", "mel", "nv", "vasc"]
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 SCREENING_DISABLED_PAYLOAD = {
     "code": "SCREENING_DISABLED",
     "detail": (
@@ -59,6 +60,11 @@ def is_skin_screening_available() -> bool:
         and is_tensorflow_importable()
         and os.path.exists(get_model_path())
     )
+
+
+def is_model_loaded() -> bool:
+    """Returns True if the EfficientNetB0 model is loaded in memory (or ready when checked)."""
+    return _model is not None
 
 
 def _disabled_response() -> JSONResponse:
@@ -111,8 +117,23 @@ def _run_prediction(contents: bytes, age: float, sex: str, localization: str):
     if loaded_model is None:
         return _disabled_response()
 
+    if not contents:
+        raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
+    if len(contents) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Uploaded image exceeds the 10 MB limit. Please upload a smaller image.",
+        )
+
     try:
         raw_img = Image.open(io.BytesIO(contents)).convert("RGB").resize((224, 224))
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid or corrupted image file. Please upload a valid JPEG or PNG photo.",
+        )
+
+    try:
         raw_rgb = np.array(raw_img)
         hair_gate = apply_hair_bandpass_gate(raw_rgb, color_space="rgb")
 

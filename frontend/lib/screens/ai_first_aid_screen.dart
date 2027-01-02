@@ -549,8 +549,12 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
       };
       final body = jsonEncode(payload);
       final response = client != null
-          ? await client.post(uri, headers: headers, body: body)
-          : await http.post(uri, headers: headers, body: body);
+          ? await client
+              .post(uri, headers: headers, body: body)
+              .timeout(ApiConstants.mlTimeout)
+          : await http
+              .post(uri, headers: headers, body: body)
+              .timeout(ApiConstants.mlTimeout);
 
       if (!mounted) return;
       if (response.statusCode == 200) {

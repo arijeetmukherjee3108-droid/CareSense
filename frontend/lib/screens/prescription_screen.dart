@@ -701,8 +701,9 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
         ..headers['User-Agent'] = 'CareSenseApp/1.0'
         ..files.add(await http.MultipartFile.fromPath('file', _image!.path));
 
-      final response = await request.send();
-      final respStr = await response.stream.bytesToString();
+      final response = await request.send().timeout(ApiConstants.mlTimeout);
+      final respStr =
+          await response.stream.bytesToString().timeout(ApiConstants.mlTimeout);
 
       if (response.statusCode == 200) {
         final data = jsonDecode(respStr);

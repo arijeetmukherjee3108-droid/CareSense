@@ -40,10 +40,17 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="CareSense API", lifespan=lifespan)
 
+_raw_origins = os.environ.get("CORS_ALLOW_ORIGINS", "*").strip()
+_allow_origins = (
+    ["*"]
+    if not _raw_origins or _raw_origins == "*"
+    else [o.strip() for o in _raw_origins.split(",") if o.strip()]
+)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_allow_origins,
+    allow_credentials=("*" not in _allow_origins),
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -67,6 +74,7 @@ def health_check():
     return {
         "status": "ok",
         "db": "connected" if db_ok else "error",
+        "model_loaded": skin.is_model_loaded(),
         "skin_model_enabled": skin.is_skin_model_enabled(),
         "skin_screening_available": screening_available,
         "auth_configured": is_auth_configured(),

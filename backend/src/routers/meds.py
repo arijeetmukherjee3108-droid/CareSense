@@ -307,12 +307,22 @@ def _resolve_slot_times_json(item: MedicationSyncItem) -> Optional[str]:
     return None
 
 
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
 @router.post("/meds/extract")
 async def extract_meds_from_image(file: UploadFile = File(...)):
     contents = await file.read()
+    if not contents:
+        raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
+    if len(contents) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Uploaded image exceeds the 10 MB limit. Please compress or retake the photo.",
+        )
     mime_type = file.content_type or "image/jpeg"
 
     try:
