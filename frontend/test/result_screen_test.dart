@@ -193,4 +193,90 @@ void main() {
       findsNothing,
     );
   });
+
+  testWidgets(
+      'ResultScreen Dark Mode palette, mode pills & bottom bar render cleanly at 360px',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final modeNotifier = ValueNotifier<ThemeMode>(ThemeMode.dark);
+    addTearDown(modeNotifier.dispose);
+
+    await tester.pumpWidget(
+      ValueListenableBuilder<ThemeMode>(
+        valueListenable: modeNotifier,
+        builder: (_, mode, _) => MaterialApp(
+          theme: ThemeData.light(),
+          darkTheme: ThemeData.dark(),
+          themeMode: mode,
+          home: ResultScreen(
+            prediction: 'nv',
+            confidence: 0.982,
+            riskTier: 'Low/Moderate',
+            message: 'Experimental screening support only.',
+            heatmapBase64: base64Encode(_kTinyPng),
+            originalImageBytes: _kTinyPng,
+            age: 19,
+            gender: 'Male',
+            localization: 'abdomen',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+      const Color(0xFF121215),
+    );
+    expect(
+      tester.widget<Text>(find.text('BENIGN')).style?.color,
+      const Color(0xFF4ADE80),
+    );
+    final splitPill = tester.widget<AnimatedContainer>(
+      find
+          .ancestor(
+            of: find.text('Split'),
+            matching: find.byType(AnimatedContainer),
+          )
+          .first,
+    );
+    expect((splitPill.decoration as BoxDecoration).color, const Color(0xFF1E844E));
+
+    final doneCard = tester.widget<Container>(
+      find
+          .ancestor(
+            of: find.text('Done'),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    expect((doneCard.decoration as BoxDecoration).color, const Color(0xFF262936));
+
+    final askAiCard = tester.widget<Container>(
+      find
+          .ancestor(
+            of: find.text('Ask AI about result'),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    expect(
+      ((askAiCard.decoration as BoxDecoration).gradient as LinearGradient)
+          .colors,
+      const [Color(0xFF1E844E), Color(0xFF16693D)],
+    );
+
+    // Live switch to Light Mode updates canvas to #E5E8CE
+    modeNotifier.value = ThemeMode.light;
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+      const Color(0xFFE5E8CE),
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

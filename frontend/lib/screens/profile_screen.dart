@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:frontend/core/api_constants.dart';
 import 'package:frontend/core/app_routes.dart';
 import 'package:frontend/core/home_palette.dart';
+import 'package:frontend/core/user_storage.dart';
 import 'package:frontend/main.dart' show themeNotifier;
 import 'package:frontend/screens/history_screen.dart';
 import 'package:frontend/screens/login_screen.dart';
@@ -72,6 +73,9 @@ class ProfileScreen extends StatefulWidget {
   final bool? remindersEnabledOverride;
   final VoidCallback? onOpenMeds;
   final int refreshToken;
+  final GlobalKey? quickStatsKey;
+  final GlobalKey? preferencesKey;
+  final VoidCallback? onStartWalkthrough;
 
   const ProfileScreen({
     super.key,
@@ -81,6 +85,9 @@ class ProfileScreen extends StatefulWidget {
     this.remindersEnabledOverride,
     this.onOpenMeds,
     this.refreshToken = 0,
+    this.quickStatsKey,
+    this.preferencesKey,
+    this.onStartWalkthrough,
   });
 
   @override
@@ -105,6 +112,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     themeNotifier.addListener(_onThemeChanged);
     SyncService.syncCompletedTick.addListener(_onSyncCompleted);
     DoseLogService.changesTick.addListener(_onSyncCompleted);
+    UserStorage.accountChangedTick.addListener(_onAccountChanged);
     _loadProfileData();
   }
 
@@ -116,8 +124,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  void _onAccountChanged() {
+    if (!mounted) return;
+    setState(() {
+      _totalScreenings = 0;
+      _activeMedsCount = 0;
+      _metaSummary = null;
+    });
+    _loadProfileData();
+  }
+
   @override
   void dispose() {
+    UserStorage.accountChangedTick.removeListener(_onAccountChanged);
     themeNotifier.removeListener(_onThemeChanged);
     SyncService.syncCompletedTick.removeListener(_onSyncCompleted);
     DoseLogService.changesTick.removeListener(_onSyncCompleted);
@@ -167,12 +186,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _rescheduleSavedReminders(SharedPreferences prefs) async {
     try {
-      final rawMeds = prefs.getString('saved_medications') ?? '[]';
+      final rawMeds =
+          prefs.getString(UserStorage.key('saved_medications')) ?? '[]';
       final decoded = jsonDecode(rawMeds);
       final List<dynamic> meds = decoded is List ? decoded : [];
       await NotificationService().scheduleMedicationReminders(meds);
     } catch (e) {
       debugPrint('Failed to reschedule medication reminders: $e');
+      if (mounted) {
+        CareSenseToast.showBanner(
+          context,
+          message: "Reminder couldn't be set",
+          actionLabel: 'Fix',
+          onAction: () => unawaited(_rescheduleSavedReminders(prefs)),
+        );
+      }
     }
   }
 
@@ -209,7 +237,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     try {
       await prefs.reload();
     } catch (_) {}
-    final rawMedsJson = prefs.getString('saved_medications') ?? '[]';
+    final rawMedsJson =
+        prefs.getString(UserStorage.key('saved_medications')) ?? '[]';
     List<dynamic> decodedMeds = [];
     try {
       final parsed = jsonDecode(rawMedsJson);
@@ -272,148 +301,38 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  void _showAboutDisclaimerSheet() {
-    final maxHeight = MediaQuery.sizeOf(context).height * 0.85;
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: _p.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+  Widget _buildGradientButton({
+    required String label,
+    required VoidCallback onTap,
+    double height = 46,
+    double radius = 14,
+  }) {
+    return Container(
+      height: height,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF1E844E), Color(0xFF16693D)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(radius),
       ),
-      builder: (sheetContext) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: maxHeight),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(22, 12, 22, 26),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 38,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: _p.border,
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                  ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(radius),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              child: Text(
+                label,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
                 ),
-                const SizedBox(height: 18),
-                Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: _p.accentSoft,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(
-                        Icons.science_outlined,
-                        color: _p.accentDeep,
-                        size: 20,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Medical Disclaimer & About',
-                            style: TextStyle(
-                              color: _p.inkPrimary,
-                              fontSize: 17,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: -0.2,
-                            ),
-                          ),
-                          Text(
-                            'CareSense · Informational Research Preview',
-                            style: TextStyle(
-                              color: _p.inkSecondary,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'CareSense is an informational research preview designed to '
-                  'support daily medication organization and visual skin checks. '
-                  'It is not a medical device and does not provide a medical '
-                  'diagnosis or replace evaluation by a qualified doctor, '
-                  'dermatologist, or pharmacist.',
-                  style: TextStyle(
-                    color: _p.inkPrimary,
-                    fontSize: 13.5,
-                    height: 1.45,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: _p.accentSoft,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: _p.border),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Models & Pipeline',
-                        style: TextStyle(
-                          color: _p.inkPrimary,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '• Skin Screening: EfficientNetB0 trained on HAM10000 '
-                        'dermoscopic images with band-pass DullRazor hair filtering '
-                        'and pre-softmax Grad-CAM overlays.\n'
-                        '• Prescriptions: Hybrid Vision + deterministic OCR fusion '
-                        'for structured schedule extraction.',
-                        style: TextStyle(
-                          color: _p.inkSecondary,
-                          fontSize: 12,
-                          height: 1.4,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  height: 46,
-                  child: ElevatedButton(
-                    onPressed: () => Navigator.pop(sheetContext),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _p.inkPrimary,
-                      foregroundColor: _p.surface,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                    child: const Text(
-                      'Close',
-                      style:
-                          TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -421,51 +340,285 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  void _showAboutDisclaimerSheet() {
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.85;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        final isDark = Theme.of(sheetContext).brightness == Brightness.dark;
+        final sheetBg = isDark ? const Color(0xFF18191F) : _p.surface;
+        final sheetBorder = isDark ? const Color(0xFF2B2E3B) : _p.border;
+        final titleColor = isDark ? const Color(0xFFF4F5F8) : _p.inkPrimary;
+        final bodyColor = isDark ? const Color(0xFFA8AAB8) : _p.inkPrimary;
+        final subColor = isDark ? const Color(0xFF8C8F9E) : _p.inkSecondary;
+        final boxBg = isDark ? const Color(0xFF1E2029) : _p.accentSoft;
+        final badgeBg = isDark ? const Color(0xFF252834) : _p.accentSoft;
+        final badgeFg = isDark ? const Color(0xFF34C77B) : _p.accentDeep;
+
+        return Container(
+          decoration: BoxDecoration(
+            color: sheetBg,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+            border: isDark
+                ? Border(top: BorderSide(color: sheetBorder))
+                : null,
+          ),
+          child: SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxHeight),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(22, 12, 22, 26),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 38,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF343848) : _p.border,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    Row(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: badgeBg,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(
+                            Icons.science_outlined,
+                            color: badgeFg,
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Medical Disclaimer & About',
+                                style: TextStyle(
+                                  color: titleColor,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: -0.2,
+                                ),
+                              ),
+                              Text(
+                                'CareSense · Informational Research Preview',
+                                style: TextStyle(
+                                  color: subColor,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'CareSense is an informational research preview designed to '
+                      'support daily medication organization and visual skin checks. '
+                      'It is not a medical device and does not provide a medical '
+                      'diagnosis or replace evaluation by a qualified doctor, '
+                      'dermatologist, or pharmacist.',
+                      style: TextStyle(
+                        color: bodyColor,
+                        fontSize: 13.5,
+                        height: 1.45,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: boxBg,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: sheetBorder),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Models & Pipeline',
+                            style: TextStyle(
+                              color: titleColor,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '• Skin Screening: EfficientNetB0 trained on HAM10000 '
+                            'dermoscopic images with band-pass DullRazor hair filtering '
+                            'and pre-softmax Grad-CAM overlays.\n'
+                            '• Prescriptions: Hybrid Vision + deterministic OCR fusion '
+                            'for structured schedule extraction.',
+                            style: TextStyle(
+                              color: isDark
+                                  ? const Color(0xFFA8AAB8)
+                                  : _p.inkSecondary,
+                              fontSize: 12,
+                              height: 1.4,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: isDark
+                          ? _buildGradientButton(
+                              label: 'Close',
+                              onTap: () => Navigator.pop(sheetContext),
+                            )
+                          : ElevatedButton(
+                              onPressed: () => Navigator.pop(sheetContext),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: _p.inkPrimary,
+                                foregroundColor: _p.surface,
+                                elevation: 0,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                              child: const Text(
+                                'Close',
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Future<void> _confirmAndSignOut() async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: _p.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text(
-          'Sign Out?',
-          style: TextStyle(
-            color: _p.inkPrimary,
-            fontWeight: FontWeight.w800,
+      builder: (dialogContext) {
+        final isDark = Theme.of(dialogContext).brightness == Brightness.dark;
+        return AlertDialog(
+          backgroundColor: isDark ? const Color(0xFF1E2029) : Colors.white,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: isDark
+                ? const BorderSide(color: Color(0xFF2B2E3B))
+                : BorderSide.none,
           ),
-        ),
-        content: Text(
-          'You will need to sign back in to sync your medications and health profile.',
-          style: TextStyle(color: _p.inkSecondary, fontSize: 13.5, height: 1.4),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(
-              'Cancel',
-              style: TextStyle(
-                color: _p.inkSecondary,
-                fontWeight: FontWeight.w600,
-              ),
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+          titlePadding: const EdgeInsets.fromLTRB(22, 22, 22, 8),
+          contentPadding: const EdgeInsets.fromLTRB(22, 0, 22, 20),
+          actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          title: Text(
+            'Sign Out?',
+            style: TextStyle(
+              color: isDark ? Colors.white : const Color(0xFF14161B),
+              fontSize: 19,
+              fontWeight: FontWeight.w700,
             ),
           ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _p.inkPrimary,
-              foregroundColor: _p.surface,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            child: const Text(
-              'Sign Out',
-              style: TextStyle(fontWeight: FontWeight.w700),
+          content: Text(
+            'You will need to sign back in to sync your medications and health profile.',
+            style: TextStyle(
+              color: isDark
+                  ? const Color(0xFFA8AAB8)
+                  : const Color(0xFF5E616B),
+              fontSize: 14,
+              height: 1.45,
             ),
           ),
-        ],
-      ),
+          actions: [
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 44,
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(dialogContext, false),
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: isDark
+                            ? const Color(0xFF262936)
+                            : const Color(0xFFF2F1EA),
+                        foregroundColor: isDark
+                            ? const Color(0xFFDCE0EA)
+                            : const Color(0xFF2A2E2C),
+                        side: BorderSide(
+                          color: isDark
+                              ? const Color(0xFF35394A)
+                              : const Color(0xFFE2E0D6),
+                        ),
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: const Text(
+                        'Cancel',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: SizedBox(
+                    height: 44,
+                    child: ElevatedButton(
+                      onPressed: () => Navigator.pop(dialogContext, true),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: isDark
+                            ? const Color(0xFFC93B44)
+                            : const Color(0xFFB91C1C),
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: const Text(
+                        'Sign Out',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+      },
     );
     if (confirmed != true || !mounted) return;
     await _logout(context);
@@ -489,10 +642,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
       );
       _loadProfileData();
     } catch (e) {
+      debugPrint('Delete data failed: $e');
       if (!mounted) return;
-      showCareSenseToast(
+      final sanitized = sanitizeToastMessage(e.toString());
+      final msg = sanitized == e.toString()
+          ? 'Could not delete data. Please try again.'
+          : sanitized;
+      CareSenseToast.show(
         context,
-        'Could not delete data: $e',
+        msg,
         isError: true,
         aboveBottomNav: true,
       );
@@ -503,6 +661,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _logout(BuildContext context) async {
     try {
+      await NotificationService().cancelAllReminders();
+    } catch (_) {}
+    try {
       await GoogleSignIn().signOut();
     } catch (_) {}
     try {
@@ -510,11 +671,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
     } catch (_) {}
 
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('is_logged_in', false);
-    await prefs.setBool('is_onboarded', false);
-    await prefs.remove('user_phone');
-    await prefs.remove('user_prior_disease');
-    await prefs.remove('user_medical_reports');
+    await UserStorage.clearActiveSession(prefs);
+    SyncService.resetInMemoryState();
+
+    if (mounted) {
+      setState(() {
+        _totalScreenings = 0;
+        _activeMedsCount = 0;
+        _metaSummary = null;
+      });
+    }
 
     if (!context.mounted) return;
     Navigator.pushAndRemoveUntil(
@@ -529,24 +695,70 @@ class _ProfileScreenState extends State<ProfileScreen> {
     showDialog<void>(
       context: context,
       builder: (dialogContext) {
+        final isDark = Theme.of(dialogContext).brightness == Brightness.dark;
         return AlertDialog(
-          backgroundColor: _p.surface,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          backgroundColor: isDark ? const Color(0xFF1E2029) : _p.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: isDark
+                ? const BorderSide(color: Color(0xFF2B2E3B))
+                : BorderSide.none,
+          ),
           title: Text(
             'Developer Settings',
-            style: TextStyle(color: _p.inkPrimary, fontWeight: FontWeight.w800),
+            style: TextStyle(
+              color: isDark ? const Color(0xFFF4F5F8) : _p.inkPrimary,
+              fontWeight: FontWeight.w800,
+            ),
           ),
           content: TextField(
             controller: controller,
-            decoration: const InputDecoration(
+            style: TextStyle(
+              color: isDark ? Colors.white : _p.inkPrimary,
+            ),
+            decoration: InputDecoration(
               labelText: 'API Base URL (Pinggy/Ngrok)',
+              labelStyle: isDark
+                  ? const TextStyle(color: Color(0xFFA8AAB8))
+                  : null,
               hintText: 'https://...',
+              hintStyle: isDark
+                  ? const TextStyle(color: Color(0xFF7E8190))
+                  : null,
+              filled: isDark,
+              fillColor: isDark ? const Color(0xFF131419) : null,
+              border: isDark
+                  ? OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: Color(0xFF2B2E3B)),
+                    )
+                  : null,
+              enabledBorder: isDark
+                  ? OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: Color(0xFF2B2E3B)),
+                    )
+                  : null,
+              focusedBorder: isDark
+                  ? OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(
+                        color: Color(0xFF2EB872),
+                        width: 1.2,
+                      ),
+                    )
+                  : null,
             ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
-              child: Text('Cancel', style: TextStyle(color: _p.inkSecondary)),
+              child: Text(
+                'Cancel',
+                style: TextStyle(
+                  color: isDark ? const Color(0xFF9A9CA8) : _p.inkSecondary,
+                ),
+              ),
             ),
             ElevatedButton(
               onPressed: () async {
@@ -556,16 +768,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   Navigator.pop(dialogContext);
                 }
                 if (mounted) {
-                  showCareSenseToast(
+                  CareSenseToast.show(
                     context,
-                    'API URL updated successfully!',
+                    'API URL updated',
                     aboveBottomNav: true,
                   );
                 }
               },
               style: ElevatedButton.styleFrom(
-                backgroundColor: _p.inkPrimary,
-                foregroundColor: _p.surface,
+                backgroundColor:
+                    isDark ? const Color(0xFF2B2E3B) : _p.inkPrimary,
+                foregroundColor:
+                    isDark ? const Color(0xFFF4F5F8) : _p.surface,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 10,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
               child: const Text('Save'),
             ),
@@ -575,29 +797,36 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _buildHeader(BuildContext context) {
+  Widget _buildHeader(BuildContext context, bool isDark) {
     final topPadding = MediaQuery.paddingOf(context).top;
     return Container(
       width: double.infinity,
       padding: EdgeInsets.fromLTRB(20, topPadding + 12, 20, 14),
       decoration: BoxDecoration(
-        color: _p.surface,
+        color: isDark ? const Color(0xFF18191F) : _p.surface,
         borderRadius: const BorderRadius.vertical(bottom: Radius.circular(24)),
-        border: Border(bottom: BorderSide(color: _p.border, width: 1)),
-        boxShadow: [
-          BoxShadow(
-            color: _p.inkPrimary.withValues(alpha: 0.045),
-            blurRadius: 14,
-            offset: const Offset(0, 4),
+        border: Border(
+          bottom: BorderSide(
+            color: isDark ? const Color(0xFF262832) : _p.border,
+            width: 1,
           ),
-        ],
+        ),
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: _p.inkPrimary.withValues(alpha: 0.045),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+              ],
       ),
       child: Text(
         'My Profile',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
-          color: _p.inkPrimary,
+          color: isDark ? Colors.white : _p.inkPrimary,
           fontSize: 22,
           fontWeight: FontWeight.w800,
           letterSpacing: -0.35,
@@ -610,20 +839,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
     required String displayName,
     required String email,
     required String? photoUrl,
+    required bool isDark,
   }) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: _p.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _p.border),
-        boxShadow: [
-          BoxShadow(
-            color: _p.inkPrimary.withValues(alpha: 0.04),
-            blurRadius: 14,
-            offset: const Offset(0, 5),
-          ),
-        ],
+        color: isDark ? const Color(0xFF1E2029) : _p.surface,
+        borderRadius: BorderRadius.circular(isDark ? 18 : 20),
+        border: Border.all(
+          color: isDark ? const Color(0xFF2B2E3B) : _p.border,
+        ),
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: _p.inkPrimary.withValues(alpha: 0.04),
+                  blurRadius: 14,
+                  offset: const Offset(0, 5),
+                ),
+              ],
       ),
       child: Row(
         children: [
@@ -636,12 +870,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 border: Border.all(
-                  color: _p.accent.withValues(alpha: 0.45),
-                  width: 2,
+                  color: isDark
+                      ? const Color(0xFF343848)
+                      : _p.accent.withValues(alpha: 0.45),
+                  width: isDark ? 1.5 : 2,
                 ),
               ),
               child: CircleAvatar(
-                backgroundColor: _p.accentSoft,
+                backgroundColor:
+                    isDark ? const Color(0xFF252834) : _p.accentSoft,
                 backgroundImage: photoUrl != null && photoUrl.isNotEmpty
                     ? NetworkImage(photoUrl)
                     : null,
@@ -649,7 +886,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ? Icon(
                         Icons.person_rounded,
                         size: 30,
-                        color: _p.accentDeep,
+                        color: isDark
+                            ? const Color(0xFF9A9CA8)
+                            : _p.accentDeep,
                       )
                     : null,
               ),
@@ -665,7 +904,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: _p.inkPrimary,
+                    color: isDark ? Colors.white : _p.inkPrimary,
                     fontSize: 18,
                     fontWeight: FontWeight.w800,
                     letterSpacing: -0.25,
@@ -678,7 +917,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: _p.inkSecondary,
+                      color: isDark
+                          ? const Color(0xFFB4B7C5)
+                          : _p.inkSecondary,
                       fontSize: 13,
                       fontWeight: FontWeight.w500,
                     ),
@@ -691,7 +932,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: _p.inkMuted,
+                      color: isDark ? const Color(0xFF8C8F9E) : _p.inkMuted,
                       fontSize: 12,
                       fontWeight: FontWeight.w500,
                     ),
@@ -709,16 +950,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         Text(
                           'Edit profile',
                           style: TextStyle(
-                            color: _p.accentDeep,
+                            color: isDark
+                                ? const Color(0xFF34C77B)
+                                : _p.accentDeep,
                             fontSize: 13,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: isDark
+                                ? FontWeight.w600
+                                : FontWeight.w700,
                           ),
                         ),
                         const SizedBox(width: 2),
                         Icon(
                           Icons.arrow_right_rounded,
                           size: 18,
-                          color: _p.accentDeep,
+                          color: isDark
+                              ? const Color(0xFF34C77B)
+                              : _p.accentDeep,
                         ),
                       ],
                     ),
@@ -737,6 +984,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     required int value,
     required String label,
     required VoidCallback onTap,
+    required bool isDark,
   }) {
     return Expanded(
       child: SquishyCard(
@@ -746,16 +994,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
           decoration: BoxDecoration(
-            color: _p.surface,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: _p.border),
-            boxShadow: [
-              BoxShadow(
-                color: _p.inkPrimary.withValues(alpha: 0.035),
-                blurRadius: 10,
-                offset: const Offset(0, 4),
-              ),
-            ],
+            color: isDark ? const Color(0xFF1E2029) : _p.surface,
+            borderRadius: BorderRadius.circular(isDark ? 16 : 18),
+            border: Border.all(
+              color: isDark ? const Color(0xFF2B2E3B) : _p.border,
+            ),
+            boxShadow: isDark
+                ? null
+                : [
+                    BoxShadow(
+                      color: _p.inkPrimary.withValues(alpha: 0.035),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
           ),
           child: Row(
             children: [
@@ -763,10 +1015,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                  color: _p.accentSoft,
+                  color: isDark ? const Color(0xFF252834) : _p.accentSoft,
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Icon(icon, size: 19, color: _p.accentDeep),
+                child: Icon(
+                  icon,
+                  size: 19,
+                  color: isDark ? const Color(0xFF34C77B) : _p.accentDeep,
+                ),
               ),
               const SizedBox(width: 11),
               Expanded(
@@ -778,7 +1034,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: _p.inkPrimary,
+                        color: isDark ? Colors.white : _p.inkPrimary,
                         fontSize: 22,
                         height: 1.05,
                         fontWeight: FontWeight.w800,
@@ -791,7 +1047,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: _p.inkSecondary,
+                        color: isDark
+                            ? const Color(0xFF9A9CA8)
+                            : _p.inkSecondary,
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                       ),
@@ -809,6 +1067,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget _buildSectionCard({
     required String title,
     required List<Widget> rows,
+    required bool isDark,
   }) {
     final children = <Widget>[
       Padding(
@@ -819,7 +1078,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               width: 3,
               height: 18,
               decoration: BoxDecoration(
-                color: _p.accentDeep,
+                color: isDark ? const Color(0xFF2EB872) : _p.accentDeep,
                 borderRadius: BorderRadius.circular(99),
               ),
             ),
@@ -827,9 +1086,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
             Text(
               title,
               style: TextStyle(
-                color: _p.inkPrimary,
+                color: isDark ? Colors.white : _p.inkPrimary,
                 fontSize: 15,
-                fontWeight: FontWeight.w800,
+                fontWeight: isDark ? FontWeight.w600 : FontWeight.w800,
                 letterSpacing: -0.2,
               ),
             ),
@@ -847,7 +1106,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
             thickness: 1,
             indent: 50,
             endIndent: 16,
-            color: _p.border.withValues(alpha: 0.65),
+            color: isDark
+                ? const Color(0xFF272A36)
+                : _p.border.withValues(alpha: 0.65),
           ),
         );
       }
@@ -855,16 +1116,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     return Container(
       decoration: BoxDecoration(
-        color: _p.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _p.border),
-        boxShadow: [
-          BoxShadow(
-            color: _p.inkPrimary.withValues(alpha: 0.035),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        color: isDark ? const Color(0xFF1E2029) : _p.surface,
+        borderRadius: BorderRadius.circular(isDark ? 18 : 20),
+        border: Border.all(
+          color: isDark ? const Color(0xFF2B2E3B) : _p.border,
+        ),
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: _p.inkPrimary.withValues(alpha: 0.035),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -878,6 +1143,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     required IconData icon,
     required String label,
     required VoidCallback? onTap,
+    required bool isDark,
     Widget? trailing,
     Color? labelColor,
     Color? iconColor,
@@ -892,7 +1158,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
             Icon(
               icon,
               size: 20,
-              color: iconColor ?? _p.inkSecondary,
+              color: iconColor ??
+                  (isDark ? const Color(0xFF9A9CA8) : _p.inkSecondary),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -901,9 +1168,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: labelColor ?? _p.inkPrimary,
+                  color: labelColor ??
+                      (isDark ? const Color(0xFFF2F3F7) : _p.inkPrimary),
                   fontSize: 14.5,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: isDark ? FontWeight.w500 : FontWeight.w600,
                 ),
               ),
             ),
@@ -916,7 +1184,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               Icon(
                 Icons.chevron_right_rounded,
                 size: 20,
-                color: _p.inkMuted,
+                color: isDark ? const Color(0xFF6E7180) : _p.inkMuted,
               ),
             ],
           ],
@@ -925,8 +1193,48 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  Widget _buildSwitch({
+    required bool value,
+    required bool isDark,
+    required ValueChanged<bool> onChanged,
+  }) {
+    if (!isDark) {
+      return SizedBox(
+        height: 28,
+        child: Switch.adaptive(
+          value: value,
+          activeThumbColor: _p.surface,
+          activeTrackColor: _p.accentDeep,
+          inactiveThumbColor: _p.surface,
+          inactiveTrackColor: _p.border,
+          onChanged: onChanged,
+        ),
+      );
+    }
+    return SizedBox(
+      height: 28,
+      child: Switch(
+        value: value,
+        activeThumbColor: Colors.white,
+        activeTrackColor: const Color(0xFF1E844E),
+        inactiveThumbColor: const Color(0xFF9A9CA8),
+        inactiveTrackColor: const Color(0xFF2D303E),
+        trackOutlineColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? Colors.transparent
+              : const Color(0xFF3B3F50),
+        ),
+        trackOutlineWidth: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected) ? 0.0 : 1.0,
+        ),
+        onChanged: onChanged,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final user = _safeCurrentUser();
     final displayName =
         widget.displayNameOverride ?? user?.displayName ?? 'Arijeet Mukherjee';
@@ -934,22 +1242,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final photoUrl = widget.photoUrlOverride ?? user?.photoURL;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
+      value: SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
+        statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+        statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
       ),
       child: Scaffold(
-        backgroundColor: _p.canvas,
+        backgroundColor: isDark ? const Color(0xFF121215) : _p.canvas,
         body: Column(
           children: [
-            _buildHeader(context),
+            _buildHeader(context, isDark),
             Expanded(
               child: SingleChildScrollView(
                 physics: const BouncingScrollPhysics(
                   parent: AlwaysScrollableScrollPhysics(),
                 ),
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 118),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -958,17 +1266,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       displayName: displayName,
                       email: email,
                       photoUrl: photoUrl,
+                      isDark: isDark,
                     ),
                     const SizedBox(height: 14),
 
                     // 2. 2-Column Quick-Stat Row
                     Row(
+                      key: widget.quickStatsKey,
                       children: [
                         _buildStatTile(
                           icon: Icons.fact_check_outlined,
                           value: _totalScreenings,
                           label: 'Screenings',
                           onTap: _openScreeningHistory,
+                          isDark: isDark,
                         ),
                         const SizedBox(width: 12),
                         _buildStatTile(
@@ -976,6 +1287,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           value: _activeMedsCount,
                           label: 'Active Meds',
                           onTap: _openMedsTab,
+                          isDark: isDark,
                         ),
                       ],
                     ),
@@ -984,72 +1296,82 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     // 3. Your Records
                     _buildSectionCard(
                       title: 'Your Records',
+                      isDark: isDark,
                       rows: [
                         _buildSectionRow(
                           icon: Icons.receipt_long_outlined,
                           label: 'Prescription History',
                           onTap: _openPrescriptionHistory,
+                          isDark: isDark,
                         ),
                       ],
                     ),
                     const SizedBox(height: 14),
 
                     // 4. Preferences (Medication Reminders + Dark Mode switches)
-                    _buildSectionCard(
-                      title: 'Preferences',
-                      rows: [
-                        _buildSectionRow(
-                          icon: Icons.notifications_outlined,
-                          label: 'Medication Reminders',
-                          showChevron: false,
-                          trailing: SizedBox(
-                            height: 28,
-                            child: Switch.adaptive(
+                    KeyedSubtree(
+                      key: widget.preferencesKey,
+                      child: _buildSectionCard(
+                        title: 'Preferences',
+                        isDark: isDark,
+                        rows: [
+                          _buildSectionRow(
+                            icon: Icons.notifications_outlined,
+                            label: 'Medication Reminders',
+                            showChevron: false,
+                            isDark: isDark,
+                            trailing: _buildSwitch(
                               value: _remindersEnabled,
-                              activeThumbColor: _p.surface,
-                              activeTrackColor: _p.accentDeep,
-                              inactiveThumbColor: _p.surface,
-                              inactiveTrackColor: _p.border,
+                              isDark: isDark,
                               onChanged: _toggleReminders,
                             ),
+                            onTap: () => _toggleReminders(!_remindersEnabled),
                           ),
-                          onTap: () => _toggleReminders(!_remindersEnabled),
-                        ),
-                        _buildSectionRow(
-                          icon: Icons.dark_mode_outlined,
-                          label: 'Dark Mode',
-                          showChevron: false,
-                          trailing: SizedBox(
-                            height: 28,
-                            child: Switch.adaptive(
+                          _buildSectionRow(
+                            icon: Icons.dark_mode_outlined,
+                            label: 'Dark Mode',
+                            showChevron: false,
+                            isDark: isDark,
+                            trailing: _buildSwitch(
                               value: _isDarkMode,
-                              activeThumbColor: _p.surface,
-                              activeTrackColor: _p.accentDeep,
-                              inactiveThumbColor: _p.surface,
-                              inactiveTrackColor: _p.border,
+                              isDark: isDark,
                               onChanged: _toggleDarkMode,
                             ),
+                            onTap: () => _toggleDarkMode(!_isDarkMode),
                           ),
-                          onTap: () => _toggleDarkMode(!_isDarkMode),
-                        ),
-                      ],
+                          if (widget.onStartWalkthrough != null)
+                            _buildSectionRow(
+                              icon: Icons.auto_awesome_outlined,
+                              label: 'App Walkthrough',
+                              onTap: widget.onStartWalkthrough,
+                              isDark: isDark,
+                            ),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 14),
 
                     // 5. Account & Privacy
                     _buildSectionCard(
                       title: 'Account & Privacy',
+                      isDark: isDark,
                       rows: [
                         _buildSectionRow(
                           icon: Icons.info_outline_rounded,
                           label: 'Medical Disclaimer & About',
                           onTap: _showAboutDisclaimerSheet,
+                          isDark: isDark,
                         ),
                         _buildSectionRow(
                           icon: Icons.logout_rounded,
                           label: 'Sign Out',
-                          iconColor: _p.inkSecondary,
-                          labelColor: _p.inkPrimary,
+                          isDark: isDark,
+                          iconColor: isDark
+                              ? const Color(0xFF9A9CA8)
+                              : _p.inkSecondary,
+                          labelColor: isDark
+                              ? const Color(0xFFF2F3F7)
+                              : _p.inkPrimary,
                           onTap: _confirmAndSignOut,
                         ),
                         _buildSectionRow(
@@ -1057,8 +1379,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           label: _isDeletingData
                               ? 'Deleting Data...'
                               : 'Delete My Data',
-                          iconColor: _p.danger.withValues(alpha: 0.85),
-                          labelColor: _p.danger.withValues(alpha: 0.9),
+                          isDark: isDark,
+                          iconColor: isDark
+                              ? const Color(0xFFF87171)
+                              : _p.danger.withValues(alpha: 0.85),
+                          labelColor: isDark
+                              ? const Color(0xFFF87171)
+                              : _p.danger.withValues(alpha: 0.9),
                           showChevron: false,
                           trailing: _isDeletingData
                               ? SizedBox(
@@ -1066,7 +1393,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                   height: 16,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
-                                    color: _p.danger,
+                                    color: isDark
+                                        ? const Color(0xFFF87171)
+                                        : _p.danger,
                                   ),
                                 )
                               : null,
@@ -1120,15 +1449,31 @@ class _DeleteAllDataDialogState extends State<_DeleteAllDataDialog> {
   @override
   Widget build(BuildContext context) {
     final p = widget.palette;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surface = isDark ? const Color(0xFF1E2029) : Colors.white;
+    final border = isDark ? const Color(0xFF2B2E3B) : p.border;
+    final titleColor = isDark ? Colors.white : const Color(0xFF14161B);
+    final bodyColor =
+        isDark ? const Color(0xFFA8AAB8) : const Color(0xFF5E616B);
+
     return AlertDialog(
-      backgroundColor: p.surface,
+      backgroundColor: surface,
+      surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: p.border),
+        side: isDark ? BorderSide(color: border) : BorderSide.none,
       ),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      titlePadding: const EdgeInsets.fromLTRB(22, 22, 22, 8),
+      contentPadding: const EdgeInsets.fromLTRB(22, 0, 22, 20),
+      actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
       title: Text(
         'Delete My Data?',
-        style: TextStyle(color: p.inkPrimary, fontWeight: FontWeight.w800),
+        style: TextStyle(
+          color: titleColor,
+          fontSize: 19,
+          fontWeight: FontWeight.w700,
+        ),
       ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1138,13 +1483,13 @@ class _DeleteAllDataDialogState extends State<_DeleteAllDataDialog> {
             'This will permanently erase all skin screenings, uploaded '
             'prescriptions, medication schedules, adherence logs, and saved '
             'profile data from this device and the cloud. This cannot be undone.',
-            style: TextStyle(color: p.inkSecondary, fontSize: 13.5, height: 1.4),
+            style: TextStyle(color: bodyColor, fontSize: 14, height: 1.45),
           ),
           const SizedBox(height: 14),
           Text(
             'Type DELETE below to confirm:',
             style: TextStyle(
-              color: p.inkPrimary,
+              color: titleColor,
               fontSize: 12.5,
               fontWeight: FontWeight.w700,
             ),
@@ -1154,54 +1499,104 @@ class _DeleteAllDataDialogState extends State<_DeleteAllDataDialog> {
             controller: _confirmController,
             textCapitalization: TextCapitalization.characters,
             autocorrect: false,
+            style: TextStyle(color: isDark ? Colors.white : p.inkPrimary),
             decoration: InputDecoration(
               hintText: 'DELETE',
+              hintStyle: isDark
+                  ? const TextStyle(color: Color(0xFF7E8190))
+                  : null,
               filled: true,
-              fillColor: Colors.white,
+              fillColor: isDark ? const Color(0xFF131419) : Colors.white,
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 12,
                 vertical: 10,
               ),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: p.border),
+                borderSide: BorderSide(color: border),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: p.border),
+                borderSide: BorderSide(color: border),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: p.danger, width: 1.4),
+                borderSide: BorderSide(
+                  color: isDark ? const Color(0xFFC93B44) : const Color(0xFFB91C1C),
+                  width: 1.4,
+                ),
               ),
             ),
           ),
         ],
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: Text(
-            'Cancel',
-            style: TextStyle(color: p.inkSecondary, fontWeight: FontWeight.w600),
-          ),
-        ),
-        ElevatedButton(
-          onPressed: _canDelete ? () => Navigator.pop(context, true) : null,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: p.danger,
-            foregroundColor: Colors.white,
-            disabledBackgroundColor: p.border,
-            disabledForegroundColor: p.inkMuted,
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
+        Row(
+          children: [
+            Expanded(
+              child: SizedBox(
+                height: 44,
+                child: OutlinedButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: isDark
+                        ? const Color(0xFF262936)
+                        : const Color(0xFFF2F1EA),
+                    foregroundColor: isDark
+                        ? const Color(0xFFDCE0EA)
+                        : const Color(0xFF2A2E2C),
+                    side: BorderSide(
+                      color: isDark
+                          ? const Color(0xFF35394A)
+                          : const Color(0xFFE2E0D6),
+                    ),
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: const Text(
+                    'Cancel',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
             ),
-          ),
-          child: const Text(
-            'Delete Permanently',
-            style: TextStyle(fontWeight: FontWeight.w700),
-          ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: SizedBox(
+                height: 44,
+                child: ElevatedButton(
+                  onPressed:
+                      _canDelete ? () => Navigator.pop(context, true) : null,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: isDark
+                        ? const Color(0xFFC93B44)
+                        : const Color(0xFFB91C1C),
+                    foregroundColor: Colors.white,
+                    disabledBackgroundColor:
+                        isDark ? const Color(0xFF2A2D3A) : p.border,
+                    disabledForegroundColor:
+                        isDark ? const Color(0xFF6E7180) : p.inkMuted,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: const Text(
+                    'Delete Permanently',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ],
     );

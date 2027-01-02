@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
+import 'package:frontend/core/user_storage.dart';
 import 'package:frontend/services/dose_log_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
@@ -580,7 +581,8 @@ class NotificationService {
     }
   }
 
-  static const String remindersEnabledKey = 'medication_reminders_enabled';
+  static String get remindersEnabledKey =>
+      UserStorage.key('medication_reminders_enabled');
 
   static Future<bool> areRemindersEnabled() async {
     try {

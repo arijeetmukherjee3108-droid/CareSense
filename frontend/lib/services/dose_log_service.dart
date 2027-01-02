@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart' show TimeOfDay, ValueNotifier, debugPrint;
+import 'package:frontend/core/user_storage.dart';
 import 'package:frontend/services/notification_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -213,7 +213,7 @@ class AdherenceSummary {
 }
 
 class DoseLogService {
-  static const String storageKey = 'dose_logs';
+  static String get storageKey => UserStorage.key('dose_logs');
 
   /// Broadcasts every local dose log write so Home, Meds, and dock badge stay in sync.
   static final ValueNotifier<int> changesTick = ValueNotifier<int>(0);
@@ -255,11 +255,7 @@ class DoseLogService {
   }
 
   static String? _safeCurrentUserId() {
-    try {
-      return FirebaseAuth.instance.currentUser?.uid;
-    } catch (_) {
-      return null;
-    }
+    return UserStorage.currentUidOrNull;
   }
 
   /// Always reloads SharedPreferences first so background isolate writes are visible.
@@ -415,6 +411,52 @@ class DoseLogService {
     await prefs.setString(storageKey, jsonEncode(logs));
     changesTick.value++;
     return entry;
+  }
+
+  /// Removes a single scheduled dose log entry for [medicationId] + [slot] on
+  /// [scheduledFor]'s local calendar day (used by Undo actions).
+  static Future<void> removeDoseLog({
+    required String medicationId,
+    required String slot,
+    required DateTime scheduledFor,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      await prefs.reload();
+    } catch (e) {
+      debugPrint('SharedPreferences reload skipped: $e');
+    }
+
+    final raw = prefs.getString(storageKey) ?? '[]';
+    final dynamic decoded = jsonDecode(raw);
+    if (decoded is! List) return;
+
+    final targetDate = localDateKey(scheduledFor);
+    final List<Map<String, dynamic>> kept = [];
+    bool changed = false;
+
+    for (final item in decoded) {
+      if (item is! Map) continue;
+      final map = Map<String, dynamic>.from(item);
+      final matchesMed = map['medication_id']?.toString() == medicationId;
+      final matchesSlot = map['slot']?.toString() == slot;
+      final ts = DateTime.tryParse(
+        (map['scheduled_for'] ?? map['logged_at'] ?? '').toString(),
+      );
+      if (matchesMed &&
+          matchesSlot &&
+          ts != null &&
+          localDateKey(ts) == targetDate) {
+        changed = true;
+        continue;
+      }
+      kept.add(map);
+    }
+
+    if (changed) {
+      await prefs.setString(storageKey, jsonEncode(kept));
+      changesTick.value++;
+    }
   }
 
   /// Pure deterministic adherence calculator over the last [days] days up to [now].

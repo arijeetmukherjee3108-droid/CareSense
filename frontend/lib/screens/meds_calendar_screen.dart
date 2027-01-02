@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:frontend/widgets/care_sense_toast.dart';
 import 'package:frontend/core/app_routes.dart';
 import 'package:frontend/core/home_palette.dart';
+import 'package:frontend/core/user_storage.dart';
 import 'package:frontend/services/dose_log_service.dart';
 import 'package:frontend/services/notification_service.dart';
 import 'package:frontend/services/sync_service.dart';
@@ -58,12 +59,16 @@ class MedsCalendarScreen extends StatefulWidget {
   })? onAskAI;
   final DateTime? nowOverride;
   final MedFocusTarget? focusTarget;
+  final GlobalKey? adherenceCardKey;
+  final GlobalKey? scanPrescriptionKey;
 
   const MedsCalendarScreen({
     super.key,
     this.onAskAI,
     this.nowOverride,
     this.focusTarget,
+    this.adherenceCardKey,
+    this.scanPrescriptionKey,
   });
 
   @override
@@ -72,7 +77,6 @@ class MedsCalendarScreen extends StatefulWidget {
 
 class _MedsCalendarScreenState extends State<MedsCalendarScreen>
     with WidgetsBindingObserver {
-  static const String _miuiTipKey = 'miui_battery_tip_dismissed';
   static const List<String> _monthNames = [
     'January',
     'February',
@@ -111,7 +115,46 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
     'Sat',
   ];
 
-  final HomePalette _p = HomePalette.active;
+  static const HomePalette _medsDark = HomePalette(
+    canvas: Color(0xFF121215),
+    surface: Color(0xFF1A1B21),
+    border: Color(0xFF262832),
+    inputFill: Color(0xFF1E2028),
+    chipFill: Color(0xFF242630),
+    inkPrimary: Color(0xFFFFFFFF),
+    inkSecondary: Color(0xFF9A9CA8),
+    inkMuted: Color(0xFF8E909E),
+    datePillText: Color(0xFF9A9CA8),
+    ctaFill: Color(0xFF1E844E),
+    ctaText: Color(0xFFFFFFFF),
+    accent: Color(0xFF34C77B),
+    accentDeep: Color(0xFF34C77B),
+    accentSoft: Color(0xFF1E2028),
+    headerWashColor: Color(0xFF18191F),
+    headerWashAlpha: 0.0,
+    avatarRingAlpha: 0.25,
+    navActiveLabel: Color(0xFFFFFFFF),
+    navInactive: Color(0xFF8E909E),
+    success: Color(0xFF4ADE80),
+    warning: Color(0xFFF5B041),
+    danger: Color(0xFFF87171),
+    linkSecondary: Color(0xFFA8AAB8),
+    linkArrow: Color(0xFF8E909E),
+  );
+
+  static const LinearGradient _dkEmeraldGradient = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [Color(0xFF1E844E), Color(0xFF16693D)],
+  );
+
+  bool _isDarkOf(BuildContext ctx) =>
+      Theme.of(ctx).brightness == Brightness.dark;
+
+  HomePalette _paletteOf(BuildContext ctx) =>
+      _isDarkOf(ctx) ? _medsDark : HomePalette.sageWellness;
+
+  HomePalette get _p => _paletteOf(context);
   final ScrollController _scrollController = ScrollController();
 
   DateTime get _now => (widget.nowOverride ?? DateTime.now()).toLocal();
@@ -120,7 +163,6 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
   late DateTime _selectedDay;
   List<dynamic> _allMeds = [];
   List<Map<String, dynamic>> _doseLogs = [];
-  bool _miuiTipDismissed = false;
   bool _headerElevated = false;
   bool _hasLoadedData = false;
 
@@ -146,6 +188,7 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
     WidgetsBinding.instance.addObserver(this);
     SyncService.syncCompletedTick.addListener(_onSyncCompleted);
     DoseLogService.changesTick.addListener(_onSyncCompleted);
+    UserStorage.accountChangedTick.addListener(_onAccountChanged);
     _scrollController.addListener(_onScroll);
     if (widget.focusTarget != null) {
       _queueFocusTarget(widget.focusTarget!, triggerSetState: false);
@@ -163,8 +206,21 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
     }
   }
 
+  void _onAccountChanged() {
+    if (!mounted) return;
+    setState(() {
+      _allMeds = [];
+      _doseLogs = [];
+      _highlightedRowKey = null;
+      _highlightedSlotKey = null;
+      _pendingFocusTarget = null;
+    });
+    _loadData();
+  }
+
   @override
   void dispose() {
+    UserStorage.accountChangedTick.removeListener(_onAccountChanged);
     _highlightClearTimer?.cancel();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
@@ -329,7 +385,7 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
         context,
         result.message!,
         isError: !result.success,
-        aboveBottomNav: true,
+        aboveFab: _allMeds.isNotEmpty,
         duration: const Duration(seconds: 2),
       );
     }
@@ -341,29 +397,21 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
       await prefs.reload();
     } catch (_) {}
 
-    final String medsJson = prefs.getString('saved_medications') ?? '[]';
+    final String medsJson =
+        prefs.getString(UserStorage.key('saved_medications')) ?? '[]';
     final decoded = jsonDecode(medsJson);
     final List<dynamic> meds = decoded is List ? decoded : <dynamic>[];
     final logs = await DoseLogService.getDoseLogs();
-    final dismissed = prefs.getBool(_miuiTipKey) ?? false;
 
     if (!mounted) return;
     setState(() {
       _allMeds = meds;
       _doseLogs = logs;
-      _miuiTipDismissed = dismissed;
       _hasLoadedData = true;
     });
     if (_pendingFocusTarget != null) {
       _schedulePendingFocusScroll();
     }
-  }
-
-  Future<void> _dismissMiuiTip() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_miuiTipKey, true);
-    if (!mounted) return;
-    setState(() => _miuiTipDismissed = true);
   }
 
   Future<void> _deleteMedication(int index) async {
@@ -377,48 +425,52 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: _p.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: _p.border),
-        ),
-        title: Text(
-          'Delete $medName?',
-          style: TextStyle(color: _p.inkPrimary, fontWeight: FontWeight.w700),
-        ),
-        content: Text(
-          'This will remove $medName, cancel its upcoming reminders, and remove its logs from your adherence stats.',
-          style: TextStyle(color: _p.inkSecondary, fontSize: 14, height: 1.35),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(
-              'Cancel',
-              style: TextStyle(
-                color: _p.inkSecondary,
-                fontWeight: FontWeight.w600,
+      builder: (dialogCtx) {
+        final p = _paletteOf(dialogCtx);
+        final isDark = _isDarkOf(dialogCtx);
+        return AlertDialog(
+          backgroundColor: p.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(color: p.border),
+          ),
+          title: Text(
+            'Delete $medName?',
+            style: TextStyle(color: p.inkPrimary, fontWeight: FontWeight.w700),
+          ),
+          content: Text(
+            'This will remove $medName, cancel its upcoming reminders, and remove its logs from your adherence stats.',
+            style: TextStyle(color: p.inkSecondary, fontSize: 14, height: 1.35),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: Text(
+                'Cancel',
+                style: TextStyle(
+                  color: p.inkSecondary,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _p.danger,
-              foregroundColor: _p.surface,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogCtx, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: isDark ? const Color(0xFFDC2626) : p.danger,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              child: const Text(
+                'Delete',
+                style: TextStyle(fontWeight: FontWeight.w700),
               ),
             ),
-            child: const Text(
-              'Delete',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
-          ),
-        ],
-      ),
+          ],
+        );
+      },
     );
     if (confirmed != true || !mounted) return;
 
@@ -431,7 +483,10 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
         );
       }
     });
-    await prefs.setString('saved_medications', jsonEncode(_allMeds));
+    await prefs.setString(
+      UserStorage.key('saved_medications'),
+      jsonEncode(_allMeds),
+    );
     if (medId.isNotEmpty) {
       await prefs.setString(DoseLogService.storageKey, jsonEncode(_doseLogs));
       DoseLogService.changesTick.value++;
@@ -447,7 +502,11 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
       SyncService.deleteMedicationRemote(medId);
     }
     if (!mounted) return;
-    showCareSenseToast(context, '$medName deleted', aboveBottomNav: true);
+    showCareSenseToast(
+      context,
+      '$medName deleted',
+      aboveFab: _allMeds.isNotEmpty,
+    );
   }
 
   DateTime _scheduledDateTimeForSlot(DateTime day, String timeStr) {
@@ -469,6 +528,12 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
       return;
     }
 
+    final medId = med['id'].toString();
+    final medName = (med['name'] ?? 'Medicine').toString().trim();
+    final prevLog = _logForSlotOnDay(medId, _selectedDay, slot);
+    final prevStatus = prevLog?['status']?.toString();
+    final prevRetro = prevLog?['is_retroactive'] == true;
+
     final slotTimes = med['slot_times'] is Map
         ? Map<String, String>.from(
             (med['slot_times'] as Map).map((k, v) => MapEntry('$k', '$v')),
@@ -478,8 +543,9 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
         slotTimes[slot] ?? NotificationService.defaultSlotTimes[slot]!;
     final scheduledFor = _scheduledDateTimeForSlot(_selectedDay, timeStr);
 
+    HapticFeedback.lightImpact();
     await DoseLogService.recordDoseLog(
-      medicationId: med['id'].toString(),
+      medicationId: medId,
       slot: slot,
       doseAmount: doseAmount,
       status: status,
@@ -488,60 +554,100 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
     );
     if (status == 'taken' || status == 'skipped') {
       await NotificationService.cancelSlotNotifications(
-        medicationId: med['id'].toString(),
+        medicationId: medId,
         day: scheduledFor,
         slot: slot,
       );
     }
     await _loadData();
     _triggerSync(showToast: false);
+
+    if (!mounted) return;
+    if (status == 'taken' || status == 'skipped') {
+      CareSenseToast.showUndo(
+        context,
+        message: status == 'taken'
+            ? 'Marked $medName as taken'
+            : 'Skipped $medName',
+        aboveFab: _allMeds.isNotEmpty,
+        onUndo: () {
+          unawaited(() async {
+            if (prevStatus == 'taken' ||
+                prevStatus == 'skipped' ||
+                prevStatus == 'snoozed') {
+              await DoseLogService.recordDoseLog(
+                medicationId: medId,
+                slot: slot,
+                doseAmount: doseAmount,
+                status: prevStatus!,
+                scheduledFor: scheduledFor,
+                isRetroactive: prevRetro,
+              );
+            } else {
+              await DoseLogService.removeDoseLog(
+                medicationId: medId,
+                slot: slot,
+                scheduledFor: scheduledFor,
+              );
+            }
+            if (mounted) await _loadData();
+            _triggerSync(showToast: false);
+          }());
+        },
+      );
+    }
   }
 
   Future<void> _showDoseLockedDialog() async {
     HapticFeedback.lightImpact();
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: _p.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: _p.border),
-        ),
-        title: Text(
-          'Dose locked',
-          style: TextStyle(
-            color: _p.inkPrimary,
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
+      builder: (dialogCtx) {
+        final p = _paletteOf(dialogCtx);
+        final isDark = _isDarkOf(dialogCtx);
+        return AlertDialog(
+          backgroundColor: p.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(color: p.border),
           ),
-        ),
-        content: Text(
-          "It's been more than 3 days, so this dose can't be changed.",
-          style: TextStyle(
-            color: _p.inkSecondary,
-            fontSize: 14,
-            height: 1.4,
+          title: Text(
+            'Dose locked',
+            style: TextStyle(
+              color: p.inkPrimary,
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+            ),
           ),
-        ),
-        actions: [
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _p.inkPrimary,
-              foregroundColor: _p.surface,
-              elevation: 0,
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
+          content: Text(
+            "It's been more than 3 days, so this dose can't be changed.",
+            style: TextStyle(
+              color: p.inkSecondary,
+              fontSize: 14,
+              height: 1.4,
+            ),
+          ),
+          actions: [
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogCtx),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: isDark ? const Color(0xFF1E844E) : p.inkPrimary,
+                foregroundColor: isDark ? Colors.white : p.surface,
+                elevation: 0,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              child: const Text(
+                'Got it',
+                style: TextStyle(fontWeight: FontWeight.w700),
               ),
             ),
-            child: const Text(
-              'Got it',
-              style: TextStyle(fontWeight: FontWeight.w700),
-            ),
-          ),
-        ],
-      ),
+          ],
+        );
+      },
     );
   }
 
@@ -561,7 +667,7 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
     showCareSenseToast(
       context,
       'Logged SOS dose for ${med['name']}',
-      aboveBottomNav: true,
+      aboveFab: _allMeds.isNotEmpty,
       duration: const Duration(seconds: 2),
     );
   }
@@ -614,41 +720,47 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: _p.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: _p.border),
-        ),
-        title: Text(
-          isTake ? 'Mark missed dose as taken?' : 'Mark missed dose as skipped?',
-          style: TextStyle(color: _p.inkPrimary, fontWeight: FontWeight.w700),
-        ),
-        content: Text(
-          isTake
-              ? 'Did you take $medName ($formattedTime) earlier and forget to log it in the app?'
-              : 'Change $medName ($formattedTime) from Missed to Skipped?',
-          style: TextStyle(color: _p.inkSecondary, fontSize: 14),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text('Cancel', style: TextStyle(color: _p.inkSecondary)),
+      builder: (dialogCtx) {
+        final p = _paletteOf(dialogCtx);
+        final isDark = _isDarkOf(dialogCtx);
+        return AlertDialog(
+          backgroundColor: p.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(color: p.border),
           ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _p.inkPrimary,
-              foregroundColor: _p.surface,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(99),
-              ),
+          title: Text(
+            isTake
+                ? 'Mark missed dose as taken?'
+                : 'Mark missed dose as skipped?',
+            style: TextStyle(color: p.inkPrimary, fontWeight: FontWeight.w700),
+          ),
+          content: Text(
+            isTake
+                ? 'Did you take $medName ($formattedTime) earlier and forget to log it in the app?'
+                : 'Change $medName ($formattedTime) from Missed to Skipped?',
+            style: TextStyle(color: p.inkSecondary, fontSize: 14),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: Text('Cancel', style: TextStyle(color: p.inkSecondary)),
             ),
-            child: Text(isTake ? 'Yes, mark taken' : 'Yes, mark skipped'),
-          ),
-        ],
-      ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogCtx, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: isDark ? const Color(0xFF1E844E) : p.inkPrimary,
+                foregroundColor: isDark ? Colors.white : p.surface,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+              child: Text(isTake ? 'Yes, mark taken' : 'Yes, mark skipped'),
+            ),
+          ],
+        );
+      },
     );
 
     if (confirmed != true) return;
@@ -680,39 +792,43 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: _p.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: _p.border),
-        ),
-        title: Text(
-          'Change logged status?',
-          style: TextStyle(color: _p.inkPrimary, fontWeight: FontWeight.w700),
-        ),
-        content: Text(
-          'Switch this dose from $currentLabel to $nextLabel?',
-          style: TextStyle(color: _p.inkSecondary, fontSize: 14),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text('Cancel', style: TextStyle(color: _p.inkSecondary)),
+      builder: (dialogCtx) {
+        final p = _paletteOf(dialogCtx);
+        final isDark = _isDarkOf(dialogCtx);
+        return AlertDialog(
+          backgroundColor: p.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(color: p.border),
           ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _p.inkPrimary,
-              foregroundColor: _p.surface,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(99),
-              ),
+          title: Text(
+            'Change logged status?',
+            style: TextStyle(color: p.inkPrimary, fontWeight: FontWeight.w700),
+          ),
+          content: Text(
+            'Switch this dose from $currentLabel to $nextLabel?',
+            style: TextStyle(color: p.inkSecondary, fontSize: 14),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: Text('Cancel', style: TextStyle(color: p.inkSecondary)),
             ),
-            child: const Text('Confirm'),
-          ),
-        ],
-      ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogCtx, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: isDark ? const Color(0xFF1E844E) : p.inkPrimary,
+                foregroundColor: isDark ? Colors.white : p.surface,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+              child: const Text('Confirm'),
+            ),
+          ],
+        );
+      },
     );
 
     if (confirmed != true) return;
@@ -743,29 +859,54 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
   Future<void> _showDoseTimingsSheet() async {
     final prefs = await SharedPreferences.getInstance();
     final initial = <String, String>{
-      'morning': prefs.getString('morning_dose_time') ?? '08:00',
-      'afternoon': prefs.getString('afternoon_dose_time') ?? '13:30',
-      'evening': prefs.getString('evening_dose_time') ?? '18:00',
-      'night': prefs.getString('night_dose_time') ?? '21:00',
+      'morning':
+          prefs.getString(UserStorage.key('morning_dose_time')) ?? '08:00',
+      'afternoon':
+          prefs.getString(UserStorage.key('afternoon_dose_time')) ?? '13:30',
+      'evening':
+          prefs.getString(UserStorage.key('evening_dose_time')) ?? '18:00',
+      'night': prefs.getString(UserStorage.key('night_dose_time')) ?? '21:00',
     };
     if (!mounted) return;
 
     final updated = await showModalBottomSheet<Map<String, String>>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: _p.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (_) => _DoseTimingsSheet(initialTimes: initial, palette: _p),
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        final isDark = _isDarkOf(sheetCtx);
+        final p = _paletteOf(sheetCtx);
+        return Container(
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF16171D) : p.surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            border: isDark
+                ? const Border(top: BorderSide(color: Color(0xFF262832)))
+                : null,
+          ),
+          child: _DoseTimingsSheet(initialTimes: initial),
+        );
+      },
     );
 
     if (updated == null || !mounted) return;
 
-    await prefs.setString('morning_dose_time', updated['morning']!);
-    await prefs.setString('afternoon_dose_time', updated['afternoon']!);
-    await prefs.setString('evening_dose_time', updated['evening']!);
-    await prefs.setString('night_dose_time', updated['night']!);
+    await prefs.setString(
+      UserStorage.key('morning_dose_time'),
+      updated['morning']!,
+    );
+    await prefs.setString(
+      UserStorage.key('afternoon_dose_time'),
+      updated['afternoon']!,
+    );
+    await prefs.setString(
+      UserStorage.key('evening_dose_time'),
+      updated['evening']!,
+    );
+    await prefs.setString(
+      UserStorage.key('night_dose_time'),
+      updated['night']!,
+    );
 
     // Update slot_times on saved daily medications and reschedule reminders.
     final updatedMeds = _allMeds.map((raw) {
@@ -783,10 +924,26 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
       return med;
     }).toList();
     setState(() => _allMeds = updatedMeds);
-    await prefs.setString('saved_medications', jsonEncode(_allMeds));
+    await prefs.setString(
+      UserStorage.key('saved_medications'),
+      jsonEncode(_allMeds),
+    );
     try {
       await NotificationService().scheduleMedicationReminders(_allMeds);
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        CareSenseToast.showBanner(
+          context,
+          message: "Reminder couldn't be set",
+          actionLabel: 'Fix',
+          onAction: () {
+            unawaited(
+              NotificationService().scheduleMedicationReminders(_allMeds),
+            );
+          },
+        );
+      }
+    }
 
     unawaited(
       SyncService.saveUserProfile({
@@ -797,69 +954,86 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
     );
 
     if (!mounted) return;
-    showCareSenseToast(context, 'Dose timings updated', aboveBottomNav: true);
+    showCareSenseToast(
+      context,
+      'Dose timings updated',
+      aboveFab: _allMeds.isNotEmpty,
+    );
   }
 
   Future<void> _showExportSheet() async {
     final choice = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: _p.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: _p.border,
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              Text(
-                'Export Adherence Report',
-                style: TextStyle(
-                  color: _p.inkPrimary,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                'Choose the date range to include as CSV',
-                style: TextStyle(color: _p.inkSecondary, fontSize: 13),
-              ),
-              const SizedBox(height: 12),
-              _buildSheetOption(
-                icon: Icons.date_range_rounded,
-                title: 'Last 7 days',
-                onTap: () => Navigator.pop(context, '7d'),
-              ),
-              const SizedBox(height: 8),
-              _buildSheetOption(
-                icon: Icons.calendar_month_rounded,
-                title: 'Last 30 days',
-                onTap: () => Navigator.pop(context, '30d'),
-              ),
-              const SizedBox(height: 8),
-              _buildSheetOption(
-                icon: Icons.history_rounded,
-                title: 'All history',
-                onTap: () => Navigator.pop(context, 'all'),
-              ),
-            ],
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) {
+        final p = _paletteOf(sheetCtx);
+        final isDark = _isDarkOf(sheetCtx);
+        return Container(
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF16171D) : p.surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            border: isDark
+                ? const Border(top: BorderSide(color: Color(0xFF262832)))
+                : null,
           ),
-        ),
-      ),
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: isDark ? const Color(0xFF3A3D4C) : p.border,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'Export Adherence Report',
+                    style: TextStyle(
+                      color: p.inkPrimary,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Choose the date range to include as CSV',
+                    style: TextStyle(color: p.inkSecondary, fontSize: 13),
+                  ),
+                  const SizedBox(height: 12),
+                  _buildSheetOption(
+                    ctx: sheetCtx,
+                    icon: Icons.date_range_rounded,
+                    title: 'Last 7 days',
+                    onTap: () => Navigator.pop(sheetCtx, '7d'),
+                  ),
+                  const SizedBox(height: 8),
+                  _buildSheetOption(
+                    ctx: sheetCtx,
+                    icon: Icons.calendar_month_rounded,
+                    title: 'Last 30 days',
+                    onTap: () => Navigator.pop(sheetCtx, '30d'),
+                  ),
+                  const SizedBox(height: 8),
+                  _buildSheetOption(
+                    ctx: sheetCtx,
+                    icon: Icons.history_rounded,
+                    title: 'All history',
+                    onTap: () => Navigator.pop(sheetCtx, 'all'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
     if (choice == null) return;
 
@@ -895,23 +1069,27 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
         subject: 'CareSense Adherence Report ($rangeLabel)',
       );
     } catch (e) {
+      debugPrint('Export failed: $e');
       if (!mounted) return;
-      showCareSenseToast(
+      CareSenseToast.show(
         context,
-        'Export failed: $e',
+        'Could not export adherence report. Please try again.',
         isError: true,
-        aboveBottomNav: true,
+        aboveFab: _allMeds.isNotEmpty,
       );
     }
   }
 
   Widget _buildSheetOption({
+    required BuildContext ctx,
     required IconData icon,
     required String title,
     required VoidCallback onTap,
   }) {
+    final p = _paletteOf(ctx);
+    final isDark = _isDarkOf(ctx);
     return Material(
-      color: Colors.white,
+      color: isDark ? const Color(0xFF1E2028) : Colors.white,
       borderRadius: BorderRadius.circular(14),
       child: InkWell(
         onTap: onTap,
@@ -920,16 +1098,18 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: _p.border),
+            border: Border.all(
+              color: isDark ? const Color(0xFF2A2C36) : p.border,
+            ),
           ),
           child: Row(
             children: [
-              Icon(icon, size: 19, color: _p.accentDeep),
+              Icon(icon, size: 19, color: p.accentDeep),
               const SizedBox(width: 12),
               Text(
                 title,
                 style: TextStyle(
-                  color: _p.inkPrimary,
+                  color: p.inkPrimary,
                   fontSize: 14.5,
                   fontWeight: FontWeight.w600,
                 ),
@@ -1150,6 +1330,7 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
   }
 
   Widget _buildHeader(BuildContext context) {
+    final isDark = _isDarkOf(context);
     final topInset = MediaQuery.paddingOf(context).top;
     final weekDays = _currentWeekDays();
     final today = DateTime.now();
@@ -1160,18 +1341,26 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
       width: double.infinity,
       padding: EdgeInsets.fromLTRB(0, topInset + 12, 0, 14),
       decoration: BoxDecoration(
-        color: _p.surface,
-        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(28)),
+        color: isDark ? const Color(0xFF18191F) : _p.surface,
+        borderRadius: isDark
+            ? BorderRadius.zero
+            : const BorderRadius.vertical(bottom: Radius.circular(28)),
         border: Border(
-          bottom: BorderSide(color: _p.border, width: 1),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: _headerElevated ? 0.07 : 0.04),
-            blurRadius: _headerElevated ? 18 : 16,
-            offset: const Offset(0, 6),
+          bottom: BorderSide(
+            color: isDark ? const Color(0xFF262832) : _p.border,
+            width: 1,
           ),
-        ],
+        ),
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black
+                      .withValues(alpha: _headerElevated ? 0.07 : 0.04),
+                  blurRadius: _headerElevated ? 18 : 16,
+                  offset: const Offset(0, 6),
+                ),
+              ],
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1227,7 +1416,7 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                   child: Tooltip(
                     message: 'Dose timings',
                     child: Material(
-                      color: Colors.white,
+                      color: isDark ? const Color(0xFF22242E) : Colors.white,
                       shape: const CircleBorder(),
                       child: InkWell(
                         onTap: _showDoseTimingsSheet,
@@ -1237,12 +1426,16 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                           height: 38,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            border: Border.all(color: _p.border),
+                            border: Border.all(
+                              color:
+                                  isDark ? const Color(0xFF323544) : _p.border,
+                            ),
                           ),
                           child: Icon(
                             Icons.schedule_rounded,
                             size: 19,
-                            color: _p.inkPrimary,
+                            color:
+                                isDark ? const Color(0xFFE8EAF0) : _p.inkPrimary,
                           ),
                         ),
                       ),
@@ -1253,7 +1446,7 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                 // Ask AI pill
                 _TactilePress(
                   child: Material(
-                    color: Colors.white,
+                    color: isDark ? const Color(0xFF22242E) : Colors.white,
                     borderRadius: BorderRadius.circular(99),
                     child: InkWell(
                       onTap: _openAskAIMeds,
@@ -1263,7 +1456,10 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(99),
-                          border: Border.all(color: _p.border),
+                          border: Border.all(
+                            color:
+                                isDark ? const Color(0xFF323544) : _p.border,
+                          ),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -1271,13 +1467,17 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                             Icon(
                               Icons.chat_bubble_outline_rounded,
                               size: 15,
-                              color: _p.accentDeep,
+                              color: isDark
+                                  ? const Color(0xFFE8EAF0)
+                                  : _p.accentDeep,
                             ),
                             const SizedBox(width: 6),
                             Text(
                               'Ask AI',
                               style: TextStyle(
-                                color: _p.inkPrimary,
+                                color: isDark
+                                    ? const Color(0xFFE8EAF0)
+                                    : _p.inkPrimary,
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -1329,8 +1529,18 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                           width: 44,
                           padding: const EdgeInsets.symmetric(vertical: 8),
                           decoration: BoxDecoration(
-                            color: selected ? _p.inkPrimary : Colors.transparent,
+                            color: selected
+                                ? (isDark
+                                    ? const Color(0xFF262834)
+                                    : _p.inkPrimary)
+                                : Colors.transparent,
                             borderRadius: BorderRadius.circular(16),
+                            border: isDark && selected
+                                ? Border.all(
+                                    color: const Color(0xFF3C3F50),
+                                    width: 1,
+                                  )
+                                : null,
                           ),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
@@ -1340,7 +1550,11 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                                 child: Text(
                                   _weekdayShort[day.weekday % 7],
                                   style: TextStyle(
-                                    color: selected ? _p.canvas : _p.inkMuted,
+                                    color: isDark
+                                        ? (selected
+                                            ? const Color(0xFFD4D6E0)
+                                            : const Color(0xFF7E808E))
+                                        : (selected ? _p.canvas : _p.inkMuted),
                                     fontSize: 11,
                                     fontWeight: FontWeight.w500,
                                   ),
@@ -1350,11 +1564,17 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                               Text(
                                 '${day.day}',
                                 style: TextStyle(
-                                  color: selected
-                                      ? _p.surface
-                                      : (inMonth
-                                          ? _p.inkPrimary
-                                          : const Color(0xFF9EB09F)),
+                                  color: isDark
+                                      ? (selected
+                                          ? const Color(0xFFFFFFFF)
+                                          : (inMonth
+                                              ? const Color(0xFFD4D6E0)
+                                              : const Color(0xFF5E616E)))
+                                      : (selected
+                                          ? _p.surface
+                                          : (inMonth
+                                              ? _p.inkPrimary
+                                              : const Color(0xFF9EB09F))),
                                   fontSize: 15,
                                   fontWeight: selected
                                       ? FontWeight.w700
@@ -1369,7 +1589,15 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                                   width: 4,
                                   height: 4,
                                   decoration: BoxDecoration(
-                                    color: selected ? _p.canvas : _p.accentDeep,
+                                    color: isDark
+                                        ? (selected
+                                            ? const Color(0xFF34C77B)
+                                            : (isToday
+                                                ? const Color(0xFF34C77B)
+                                                : const Color(0xFF6E7180)))
+                                        : (selected
+                                            ? _p.canvas
+                                            : _p.accentDeep),
                                     shape: BoxShape.circle,
                                   ),
                                 ),
@@ -1390,17 +1618,20 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
   }
 
   BoxDecoration _cardDecoration() {
+    final isDark = _isDarkOf(context);
     return BoxDecoration(
       color: _p.surface,
       borderRadius: BorderRadius.circular(18),
       border: Border.all(color: _p.border),
-      boxShadow: [
-        BoxShadow(
-          color: Colors.black.withValues(alpha: 0.03),
-          blurRadius: 12,
-          offset: const Offset(0, 4),
-        ),
-      ],
+      boxShadow: isDark
+          ? null
+          : [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.03),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              ),
+            ],
     );
   }
 
@@ -1525,13 +1756,16 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
   }
 
   Widget _buildRateTile({required String value, required String label}) {
+    final isDark = _isDarkOf(context);
     return _TactilePress(
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: isDark ? const Color(0xFF1E2028) : Colors.white,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: _p.border),
+          border: Border.all(
+            color: isDark ? const Color(0xFF2A2C36) : _p.border,
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1633,7 +1867,9 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
               width: 64,
               height: 64,
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: _isDarkOf(context)
+                    ? const Color(0xFF1E2028)
+                    : Colors.white,
                 shape: BoxShape.circle,
                 border: Border.all(color: _p.border),
               ),
@@ -1665,10 +1901,13 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
           ),
           const SizedBox(height: 18),
           ElevatedButton(
+            key: widget.scanPrescriptionKey,
             onPressed: _openAddPrescription,
             style: ElevatedButton.styleFrom(
-              backgroundColor: _p.inkPrimary,
-              foregroundColor: _p.surface,
+              backgroundColor: _isDarkOf(context)
+                  ? const Color(0xFF1E844E)
+                  : _p.inkPrimary,
+              foregroundColor: _isDarkOf(context) ? Colors.white : _p.surface,
               elevation: 0,
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 11),
               shape: RoundedRectangleBorder(
@@ -1772,6 +2011,7 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
           : '$takenCount / ${entries.length} taken';
       final bool isLastGroup = sIdx == nonEmptySlots.length - 1;
 
+      final isDark = _isDarkOf(context);
       sections.add(
         Column(
           key: _slotKeyFor(slot),
@@ -1780,68 +2020,89 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
             // Timeline slot header row
             Row(
               children: [
-                Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    color: _p.surface,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: _p.border),
-                  ),
-                  child: Icon(
-                    _slotIcon(slot),
-                    size: 16,
-                    color: _p.accentDeep,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Flexible(
-                  child: Text(
-                    NotificationService.formatSlotLabel(slot),
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: _p.inkPrimary,
-                      fontSize: 15.5,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: _p.accentSoft,
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                  child: Text(
-                    _formatTime12(headerTimeStr),
-                    style: TextStyle(
-                      color: _p.accentDeep,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
                 Expanded(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 220),
-                      child: Text(
-                        progressText,
-                        key: ValueKey('slot-prog-$slot-$progressText'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: _p.inkSecondary,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF1E2028) : _p.surface,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color:
+                                isDark ? const Color(0xFF2C2F3C) : _p.border,
+                          ),
+                        ),
+                        child: Icon(
+                          _slotIcon(slot),
+                          size: 16,
+                          color: isDark
+                              ? const Color(0xFFD4D6E0)
+                              : _p.accentDeep,
                         ),
                       ),
+                      const SizedBox(width: 10),
+                      Flexible(
+                        child: Text(
+                          NotificationService.formatSlotLabel(slot),
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: isDark
+                                ? const Color(0xFFF4F5F8)
+                                : _p.inkPrimary,
+                            fontSize: 15.5,
+                            fontWeight:
+                                isDark ? FontWeight.w600 : FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color:
+                              isDark ? const Color(0xFF1E2028) : _p.accentSoft,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          _formatTime12(headerTimeStr),
+                          style: TextStyle(
+                            color: isDark
+                                ? const Color(0xFFA8AAB8)
+                                : _p.accentDeep,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  layoutBuilder: (currentChild, previousChildren) => Stack(
+                    alignment: Alignment.centerRight,
+                    children: [
+                      ...previousChildren,
+                      ?currentChild,
+                    ],
+                  ),
+                  child: Text(
+                    progressText,
+                    key: ValueKey('slot-prog-$slot-$progressText'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      color:
+                          isDark ? const Color(0xFF8E909E) : _p.inkSecondary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
                 ),
@@ -1870,40 +2131,24 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                         top: 8,
                         bottom: isLastGroup ? 6 : 16,
                       ),
-                      child: _TactilePress(
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 320),
-                          curve: Curves.easeOutCubic,
-                          decoration: _cardDecoration().copyWith(
-                            border: Border.all(
-                              color: _highlightedSlotKey == slot
-                                  ? const Color(0xFF4D6B4B)
-                                  : _p.border,
-                              width: _highlightedSlotKey == slot ? 1.5 : 1.0,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (int i = 0; i < entries.length; i++) ...[
+                            _TactilePress(
+                              child: _buildTimelineMedRow(
+                                med: entries[i].med,
+                                slot: slot,
+                                doseAmount: entries[i].doseAmount,
+                                timeStr: entries[i].timeStr,
+                                isSelectedFuture: isSelectedFuture,
+                                isSlotHighlighted: _highlightedSlotKey == slot,
+                              ),
                             ),
-                          ),
-                          child: Column(
-                            children: [
-                              for (int i = 0; i < entries.length; i++) ...[
-                                _buildTimelineMedRow(
-                                  med: entries[i].med,
-                                  slot: slot,
-                                  doseAmount: entries[i].doseAmount,
-                                  timeStr: entries[i].timeStr,
-                                  isSelectedFuture: isSelectedFuture,
-                                ),
-                                if (i < entries.length - 1)
-                                  Divider(
-                                    height: 1,
-                                    thickness: 1,
-                                    color: _p.accentSoft,
-                                    indent: 14,
-                                    endIndent: 14,
-                                  ),
-                              ],
-                            ],
-                          ),
-                        ),
+                            if (i < entries.length - 1)
+                              const SizedBox(height: 10),
+                          ],
+                        ],
                       ),
                     ),
                   ),
@@ -1924,6 +2169,7 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
     required String doseAmount,
     required String timeStr,
     required bool isSelectedFuture,
+    bool isSlotHighlighted = false,
   }) {
     final medId = med['id'].toString();
     final dosageStr = (med['dosage'] ?? '').toString();
@@ -1977,148 +2223,137 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
       slotLog?['snoozed_until']?.toString(),
     );
 
+    final isDark = _isDarkOf(context);
     final bool isHighlightedRow = _highlightedRowKey == '${medId}_$slot';
-    final Widget rowContent = AnimatedContainer(
-      key: _rowKeyFor(medId, slot),
-      duration: const Duration(milliseconds: 320),
-      curve: Curves.easeOutCubic,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: isHighlightedRow
-            ? const Color(0xFFECEFD9)
-            : const Color(0xFFFAFBF7),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isHighlightedRow
-              ? const Color(0xFF4D6B4B)
-              : Colors.transparent,
-          width: 1.5,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Top line: Medicine name + quantity chip + delete button
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      (med['name'] ?? 'Unknown').toString(),
+    final Color railColor = status == 'taken'
+        ? (isDark ? const Color(0xFF2EB872) : const Color(0xFF2D8A56))
+        : isMissed
+            ? (isDark ? const Color(0xFFE0525E) : const Color(0xFFD1434B))
+            : status == 'skipped'
+                ? (isDark ? const Color(0xFF5A5E70) : const Color(0xFFA8A69C))
+                : (isDark ? const Color(0xFF3A3E4E) : const Color(0xFFD4D2C7));
+    final Widget rowColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Top line: Medicine name + quantity chip + delete button
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    (med['name'] ?? 'Unknown').toString(),
+                    style: TextStyle(
+                      color: _p.inkPrimary,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF282B36) : _p.accentSoft,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Text(
+                      qtyLabel,
                       style: TextStyle(
-                        color: _p.inkPrimary,
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w700,
+                        color:
+                            isDark ? const Color(0xFFDCE0EA) : _p.inkPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _p.accentSoft,
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                      child: Text(
-                        qtyLabel,
-                        style: TextStyle(
-                          color: _p.inkPrimary,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              IconButton(
-                icon: Icon(
-                  Icons.delete_outline_rounded,
-                  color: _p.inkMuted,
-                  size: 18,
-                ),
-                tooltip: 'Delete medication',
-                onPressed: () => _deleteMedication(med['index'] as int),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-              ),
-            ],
-          ),
-          const SizedBox(height: 3),
-          // Metadata line
-          Text(
-            metaParts.join(' · '),
-            style: TextStyle(
-              color: _p.inkSecondary,
-              fontSize: 12.5,
             ),
-          ),
-          const SizedBox(height: 10),
-          // Bottom status/action row
-          Row(
-            children: [
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
-                  child: Align(
-                    key: ValueKey(
-                      'status-$medId-$slot-$status-${isLocked ? 'lock' : (isUpcoming ? 'up' : (isMissed ? 'miss' : 'act'))}',
-                    ),
-                    alignment: Alignment.centerLeft,
-                    child: (isFinalized ||
-                            isSelectedFuture ||
-                            isMissed ||
-                            isSnoozed)
-                        ? _buildDoseStatusPill(
-                            status: isMissed ? 'missed' : status,
-                            clockStr: isSnoozed ? snoozeClockStr : clockStr,
-                            isFuture: isSelectedFuture,
-                            isLocked: isLocked && isMissed,
-                          )
-                        : (isUpcoming
-                            ? Text(
-                                'Available at $unlockTimeStr',
-                                style: TextStyle(
-                                  color: _p.inkMuted,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              )
-                            : const SizedBox.shrink()),
+            const SizedBox(width: 8),
+            Tooltip(
+              message: 'Delete medication',
+              child: InkWell(
+                onTap: () => _deleteMedication(med['index'] as int),
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Icon(
+                    Icons.delete_outline_rounded,
+                    color: isDark ? const Color(0xFF7E8190) : _p.inkMuted,
+                    size: 18,
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              AnimatedSwitcher(
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        // Metadata line
+        Text(
+          metaParts.join(' · '),
+          style: TextStyle(
+            color: _p.inkSecondary,
+            fontSize: 12.5,
+          ),
+        ),
+        const SizedBox(height: 12),
+        // Bottom status/action row
+        Row(
+          children: [
+            Expanded(
+              child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 220),
-                transitionBuilder: (child, anim) => FadeTransition(
-                  opacity: anim,
-                  child: ScaleTransition(
-                    scale:
-                        Tween<double>(begin: 0.92, end: 1.0).animate(anim),
-                    child: child,
+                child: Align(
+                  key: ValueKey(
+                    'status-$medId-$slot-$status-${isLocked ? 'lock' : (isUpcoming ? 'up' : (isMissed ? 'miss' : 'act'))}',
                   ),
+                  alignment: Alignment.centerLeft,
+                  child: (isFinalized ||
+                          isSelectedFuture ||
+                          isMissed ||
+                          isSnoozed)
+                      ? _buildDoseStatusPill(
+                          status: isMissed ? 'missed' : status,
+                          clockStr: isSnoozed ? snoozeClockStr : clockStr,
+                          isFuture: isSelectedFuture,
+                          isLocked: isLocked,
+                        )
+                      : (isUpcoming
+                          ? Text(
+                              'Available at $unlockTimeStr',
+                              style: TextStyle(
+                                color: isDark
+                                    ? const Color(0xFF9A9CA8)
+                                    : _p.inkMuted,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            )
+                          : const SizedBox.shrink()),
                 ),
-                child: isFinalized
-                    ? (isLocked
-                        ? Padding(
-                            key: ValueKey('final-locked-$medId-$slot'),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 4,
-                            ),
-                            child: Icon(
-                              Icons.lock_outline_rounded,
-                              size: 16,
-                              color: _p.inkMuted,
-                            ),
-                          )
+              ),
+            ),
+            const SizedBox(width: 8),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              transitionBuilder: (child, anim) => FadeTransition(
+                opacity: anim,
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.92, end: 1.0).animate(anim),
+                  child: child,
+                ),
+              ),
+              child: isFinalized
+                  ? (isLocked
+                      ? SizedBox.shrink(
+                          key: ValueKey('final-locked-$medId-$slot'),
+                        )
                         : (!isSelectedFuture
                             ? _TactilePress(
                                 key: ValueKey('final-$medId-$slot-$status'),
@@ -2132,11 +2367,15 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                                         actionWindow == DoseActionWindow.missed,
                                   ),
                                   style: TextButton.styleFrom(
-                                    foregroundColor: _p.accentDeep,
+                                    foregroundColor: isDark
+                                        ? const Color(0xFFA8AAB8)
+                                        : _p.accentDeep,
                                     minimumSize: Size.zero,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 6,
+                                    padding: const EdgeInsets.fromLTRB(
+                                      8,
+                                      6,
+                                      4,
+                                      6,
                                     ),
                                     tapTargetSize:
                                         MaterialTapTargetSize.shrinkWrap,
@@ -2167,17 +2406,24 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                                         vertical: 7,
                                       ),
                                       decoration: BoxDecoration(
-                                        color: const Color(0xFFF3F5EC),
+                                        color: isDark
+                                            ? const Color(0xFF1E2028)
+                                            : const Color(0xFFF3F5EC),
                                         borderRadius:
                                             BorderRadius.circular(99),
-                                        border: Border.all(
-                                          color: const Color(0xFFE2E6D6),
-                                        ),
+                                        border: isDark
+                                            ? null
+                                            : Border.all(
+                                                color:
+                                                    const Color(0xFFE2E6D6),
+                                              ),
                                       ),
-                                      child: const Text(
+                                      child: Text(
                                         'Take',
                                         style: TextStyle(
-                                          color: Color(0xFF9EB09F),
+                                          color: isDark
+                                              ? const Color(0xFF5E616E)
+                                              : const Color(0xFF9EB09F),
                                           fontSize: 12,
                                           fontWeight: FontWeight.w600,
                                         ),
@@ -2190,17 +2436,23 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                                         vertical: 6,
                                       ),
                                       decoration: BoxDecoration(
-                                        color: const Color(0xFFF3F5EC),
+                                        color: isDark
+                                            ? const Color(0xFF181920)
+                                            : const Color(0xFFF3F5EC),
                                         borderRadius:
                                             BorderRadius.circular(99),
                                         border: Border.all(
-                                          color: const Color(0xFFE2E6D6),
+                                          color: isDark
+                                              ? const Color(0xFF242630)
+                                              : const Color(0xFFE2E6D6),
                                         ),
                                       ),
-                                      child: const Text(
+                                      child: Text(
                                         'Skip',
                                         style: TextStyle(
-                                          color: Color(0xFF9EB09F),
+                                          color: isDark
+                                              ? const Color(0xFF555866)
+                                              : const Color(0xFF9EB09F),
                                           fontSize: 12,
                                           fontWeight: FontWeight.w600,
                                         ),
@@ -2210,11 +2462,17 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                                 : [
                                     _TactilePress(
                                       child: Material(
-                                        color: isUpcoming
-                                            ? const Color(0xFFF3F5EC)
-                                            : (isMissed
-                                                ? _p.accentSoft
-                                                : _p.inkPrimary),
+                                        color: isDark
+                                            ? (isUpcoming
+                                                ? const Color(0xFF1E2028)
+                                                : (isMissed
+                                                    ? const Color(0xFF173325)
+                                                    : const Color(0xFF1E844E)))
+                                            : (isUpcoming
+                                                ? const Color(0xFFF3F5EC)
+                                                : (isMissed
+                                                    ? _p.accentSoft
+                                                    : _p.inkPrimary)),
                                         borderRadius:
                                             BorderRadius.circular(99),
                                         child: InkWell(
@@ -2242,39 +2500,53 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                                               vertical: 7,
                                             ),
                                             decoration: isUpcoming
-                                                ? BoxDecoration(
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                            99),
-                                                    border: Border.all(
-                                                      color: const Color(
-                                                          0xFFE2E6D6),
-                                                    ),
-                                                  )
+                                                ? (isDark
+                                                    ? null
+                                                    : BoxDecoration(
+                                                        borderRadius:
+                                                            BorderRadius
+                                                                .circular(99),
+                                                        border: Border.all(
+                                                          color: const Color(
+                                                              0xFFE2E6D6),
+                                                        ),
+                                                      ))
                                                 : (isMissed
                                                     ? BoxDecoration(
                                                         borderRadius:
                                                             BorderRadius
                                                                 .circular(99),
                                                         border: Border.all(
-                                                          color: const Color(
-                                                              0xFFC8D0B6),
+                                                          color: isDark
+                                                              ? const Color(
+                                                                  0xFF246148)
+                                                              : const Color(
+                                                                  0xFFC8D0B6),
                                                         ),
                                                       )
                                                     : null),
                                             child: Text(
                                               'Take',
                                               style: TextStyle(
-                                                color: isUpcoming
-                                                    ? const Color(0xFF9EB09F)
-                                                    : (isMissed
-                                                        ? _p.accentDeep
-                                                        : _p.surface),
+                                                color: isDark
+                                                    ? (isUpcoming
+                                                        ? const Color(
+                                                            0xFF5E616E)
+                                                        : (isMissed
+                                                            ? const Color(
+                                                                0xFF4ADE80)
+                                                            : Colors.white))
+                                                    : (isUpcoming
+                                                        ? const Color(
+                                                            0xFF9EB09F)
+                                                        : (isMissed
+                                                            ? _p.accentDeep
+                                                            : _p.surface)),
                                                 fontSize: 12,
                                                 fontWeight:
                                                     (isMissed || isUpcoming)
                                                         ? FontWeight.w600
-                                                        : FontWeight.w700,
+                                                        : FontWeight.w600,
                                               ),
                                             ),
                                           ),
@@ -2284,11 +2556,15 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                                     const SizedBox(width: 6),
                                     _TactilePress(
                                       child: Material(
-                                        color: isUpcoming
-                                            ? const Color(0xFFF3F5EC)
-                                            : (isMissed
-                                                ? _p.surface
-                                                : Colors.white),
+                                        color: isDark
+                                            ? (isUpcoming
+                                                ? const Color(0xFF181920)
+                                                : const Color(0xFF1F212A))
+                                            : (isUpcoming
+                                                ? const Color(0xFFF3F5EC)
+                                                : (isMissed
+                                                    ? _p.surface
+                                                    : Colors.white)),
                                         borderRadius:
                                             BorderRadius.circular(99),
                                         child: InkWell(
@@ -2319,19 +2595,33 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                                               borderRadius:
                                                   BorderRadius.circular(99),
                                               border: Border.all(
-                                                color: isUpcoming
-                                                    ? const Color(0xFFE2E6D6)
-                                                    : _p.border,
+                                                color: isDark
+                                                    ? (isUpcoming
+                                                        ? const Color(
+                                                            0xFF242630)
+                                                        : const Color(
+                                                            0xFF333645))
+                                                    : (isUpcoming
+                                                        ? const Color(
+                                                            0xFFE2E6D6)
+                                                        : _p.border),
                                               ),
                                             ),
                                             child: Text(
                                               'Skip',
                                               style: TextStyle(
-                                                color: isUpcoming
-                                                    ? const Color(0xFF9EB09F)
-                                                    : (isMissed
-                                                        ? _p.inkMuted
-                                                        : _p.inkPrimary),
+                                                color: isDark
+                                                    ? (isUpcoming
+                                                        ? const Color(
+                                                            0xFF555866)
+                                                        : const Color(
+                                                            0xFFC8CAD6))
+                                                    : (isUpcoming
+                                                        ? const Color(
+                                                            0xFF9EB09F)
+                                                        : (isMissed
+                                                            ? _p.inkMuted
+                                                            : _p.inkPrimary)),
                                                 fontSize: 12,
                                                 fontWeight: isMissed
                                                     ? FontWeight.w500
@@ -2347,8 +2637,60 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                         : SizedBox.shrink(
                             key: ValueKey('future-$medId-$slot'),
                           )),
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final Widget rowContent = AnimatedContainer(
+      key: _rowKeyFor(medId, slot),
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: isDark
+            ? (isHighlightedRow
+                ? const Color(0xFF1F2D25)
+                : const Color(0xFF1E2029))
+            : (isHighlightedRow
+                ? const Color(0xFFECEFD9)
+                : const Color(0xFFFFFFFF)),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: (isHighlightedRow || isSlotHighlighted)
+              ? (isDark ? const Color(0xFF34C77B) : const Color(0xFF4D6B4B))
+              : (isDark ? const Color(0xFF303342) : const Color(0xFFE4E2D8)),
+          width: (isHighlightedRow || isSlotHighlighted) ? 1.5 : 1.0,
+        ),
+        boxShadow: isDark
+            ? null
+            : const [
+                BoxShadow(
+                  color: Color(0x0D18241D),
+                  blurRadius: 10,
+                  spreadRadius: 0,
+                  offset: Offset(0, 3),
+                ),
+              ],
+      ),
+      child: Stack(
+        children: [
+          Positioned(
+            left: 7,
+            top: 14,
+            bottom: 14,
+            child: Container(
+              width: 3,
+              decoration: BoxDecoration(
+                color: railColor,
+                borderRadius: BorderRadius.circular(99),
               ),
-            ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 16, 14),
+            child: rowColumn,
           ),
         ],
       ),
@@ -2374,30 +2716,31 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
     final Color bg;
     final Color fg;
 
+    final isDark = _isDarkOf(context);
     if (isFuture && status == null) {
       label = 'Upcoming';
-      bg = _p.accentSoft;
-      fg = _p.inkMuted;
+      bg = isDark ? const Color(0xFF1E2028) : _p.accentSoft;
+      fg = isDark ? const Color(0xFF9A9CA8) : _p.inkMuted;
     } else if (status == 'taken') {
       label = clockStr.isNotEmpty ? 'Taken at $clockStr' : 'Taken';
-      bg = _p.accentSoft;
-      fg = _p.success;
+      bg = isDark ? const Color(0xFF173325) : _p.accentSoft;
+      fg = isDark ? const Color(0xFF4ADE80) : _p.success;
     } else if (status == 'snoozed') {
       label = clockStr.isNotEmpty ? 'Snoozed · $clockStr' : 'Snoozed';
-      bg = const Color(0xFFFDF3E1);
-      fg = const Color(0xFF9A6316);
+      bg = isDark ? const Color(0xFF2B2114) : const Color(0xFFFDF3E1);
+      fg = isDark ? const Color(0xFFF5B041) : const Color(0xFF9A6316);
     } else if (status == 'skipped') {
       label = 'Skipped';
-      bg = const Color(0xFFF1F3EA);
-      fg = _p.inkSecondary;
+      bg = isDark ? const Color(0xFF242630) : const Color(0xFFF1F3EA);
+      fg = isDark ? const Color(0xFF9A9CA8) : _p.inkSecondary;
     } else if (status == 'missed') {
       label = 'Missed';
-      bg = const Color(0xFFF9EAEA);
-      fg = _p.danger;
+      bg = isDark ? const Color(0xFF331B1E) : const Color(0xFFF9EAEA);
+      fg = isDark ? const Color(0xFFF87171) : _p.danger;
     } else {
       label = 'Pending';
-      bg = _p.accentSoft;
-      fg = _p.inkSecondary;
+      bg = isDark ? const Color(0xFF1E2028) : _p.accentSoft;
+      fg = isDark ? const Color(0xFF9A9CA8) : _p.inkSecondary;
     }
 
     return Container(
@@ -2409,20 +2752,24 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            label,
-            style: TextStyle(
-              color: fg,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: fg,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
           if (isLocked) ...[
-            const SizedBox(width: 4),
+            const SizedBox(width: 5),
             Icon(
               Icons.lock_outline_rounded,
               size: 12,
-              color: fg,
+              color: fg.withValues(alpha: 0.75),
             ),
           ],
         ],
@@ -2475,36 +2822,101 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
     final String counterText =
         totalSlots == 0 ? '0 scheduled' : '$takenSlots / $totalSlots taken';
 
+    final isDark = _isDarkOf(context);
+    final overlayStyle = isDark
+        ? const SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: Brightness.light,
+            statusBarBrightness: Brightness.dark,
+            systemNavigationBarColor: Color(0xFF16171C),
+            systemNavigationBarIconBrightness: Brightness.light,
+            systemNavigationBarDividerColor: Colors.transparent,
+            systemNavigationBarContrastEnforced: false,
+          )
+        : const SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: Brightness.dark,
+            statusBarBrightness: Brightness.light,
+            systemNavigationBarColor: Color(0xFFFAF9F4),
+            systemNavigationBarIconBrightness: Brightness.dark,
+            systemNavigationBarDividerColor: Colors.transparent,
+            systemNavigationBarContrastEnforced: false,
+          );
+
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
-      ),
+      value: overlayStyle,
       child: Scaffold(
         backgroundColor: _p.canvas,
         floatingActionButton: isEmpty
             ? null
-            : FloatingActionButton.extended(
-                onPressed: _openAddPrescription,
-                backgroundColor: _p.inkPrimary,
-                foregroundColor: _p.surface,
-                elevation: 4,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(99),
-                ),
-                icon: const Icon(
-                  Icons.document_scanner_outlined,
-                  size: 18,
-                ),
-                label: const Text(
-                  'Add Prescription',
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
+            : (isDark
+                ? DecoratedBox(
+                    key: widget.scanPrescriptionKey,
+                    decoration: BoxDecoration(
+                      gradient: _dkEmeraldGradient,
+                      borderRadius: BorderRadius.circular(99),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x66000000),
+                          blurRadius: 14,
+                          offset: Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        onTap: _openAddPrescription,
+                        borderRadius: BorderRadius.circular(99),
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 14,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.document_scanner_outlined,
+                                size: 18,
+                                color: Colors.white,
+                              ),
+                              SizedBox(width: 8),
+                              Text(
+                                'Add Prescription',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                : FloatingActionButton.extended(
+                    key: widget.scanPrescriptionKey,
+                    onPressed: _openAddPrescription,
+                    backgroundColor: _p.inkPrimary,
+                    foregroundColor: _p.surface,
+                    elevation: 4,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    icon: const Icon(
+                      Icons.document_scanner_outlined,
+                      size: 18,
+                    ),
+                    label: const Text(
+                      'Add Prescription',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  )),
         body: Column(
           children: [
             _buildHeader(context),
@@ -2521,64 +2933,20 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                   physics: const AlwaysScrollableScrollPhysics(
                     parent: ClampingScrollPhysics(),
                   ),
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 76),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                    _buildAdherenceCard(
-                      pct7,
-                      pct30,
-                      summary30.takenDoses,
-                      summary30.skippedDoses,
-                      summary30.missedDoses,
-                    ),
-
-                    if (!_miuiTipDismissed) ...[
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _p.surface,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: _p.warning.withValues(alpha: 0.45),
-                          ),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(
-                              Icons.battery_saver_rounded,
-                              size: 18,
-                              color: _p.warning,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Xiaomi/MIUI tip: Set CareSense battery saver to "No restrictions" and enable "Autostart" in App Info so reminders still fire after swipe-away or reboot.',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: _p.inkSecondary,
-                                  height: 1.35,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 4),
-                            IconButton(
-                              icon: const Icon(Icons.close_rounded, size: 16),
-                              color: _p.inkMuted,
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(),
-                              tooltip: 'Dismiss tip',
-                              onPressed: _dismissMiuiTip,
-                            ),
-                          ],
-                        ),
+                    KeyedSubtree(
+                      key: widget.adherenceCardKey,
+                      child: _buildAdherenceCard(
+                        pct7,
+                        pct30,
+                        summary30.takenDoses,
+                        summary30.skippedDoses,
+                        summary30.missedDoses,
                       ),
-                    ],
+                    ),
 
                     const SizedBox(height: 18),
 
@@ -2785,8 +3153,11 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
                                       ),
                                     ),
                                     style: ElevatedButton.styleFrom(
-                                      backgroundColor: _p.inkPrimary,
-                                      foregroundColor: _p.surface,
+                                      backgroundColor: isDark
+                                          ? const Color(0xFF1E844E)
+                                          : _p.inkPrimary,
+                                      foregroundColor:
+                                          isDark ? Colors.white : _p.surface,
                                       disabledBackgroundColor: _p.border,
                                       disabledForegroundColor: _p.inkMuted,
                                       elevation: 0,
@@ -2904,11 +3275,9 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
 
 class _DoseTimingsSheet extends StatefulWidget {
   final Map<String, String> initialTimes;
-  final HomePalette palette;
 
   const _DoseTimingsSheet({
     required this.initialTimes,
-    required this.palette,
   });
 
   @override
@@ -2950,66 +3319,86 @@ class _DoseTimingsSheetState extends State<_DoseTimingsSheet> {
     final range = kDoseSlotRanges[slot]!;
     final current =
         clampTimeToSlot(slot, _parseTime(_times[slot] ?? range.defaultTime24));
-    final p = widget.palette;
 
     final picked = await showTimePicker(
       context: context,
       initialTime: current,
       initialEntryMode: TimePickerEntryMode.dial,
       helpText: '${range.label} · ${range.rangeLabel}',
-      builder: (context, child) {
+      builder: (pickerCtx, child) {
+        final isDark = Theme.of(pickerCtx).brightness == Brightness.dark;
+        final p = isDark
+            ? _MedsCalendarScreenState._medsDark
+            : HomePalette.sageWellness;
+        final surface = isDark ? const Color(0xFF1A1B21) : p.surface;
+        final chipBg = isDark ? const Color(0xFF242630) : p.accentSoft;
+        final accent = isDark ? const Color(0xFF1E844E) : p.inkPrimary;
+        final onAccent = isDark ? Colors.white : p.surface;
+        final textPrimary = isDark ? Colors.white : p.inkPrimary;
+        final textSecondary =
+            isDark ? const Color(0xFF9A9CA8) : p.inkSecondary;
+
         return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: ColorScheme.light(
-              primary: p.inkPrimary,
-              onPrimary: p.surface,
-              surface: p.surface,
-              onSurface: p.inkPrimary,
-            ),
+          data: Theme.of(pickerCtx).copyWith(
+            colorScheme: isDark
+                ? ColorScheme.dark(
+                    primary: accent,
+                    onPrimary: onAccent,
+                    surface: surface,
+                    onSurface: textPrimary,
+                  )
+                : ColorScheme.light(
+                    primary: p.inkPrimary,
+                    onPrimary: p.surface,
+                    surface: p.surface,
+                    onSurface: p.inkPrimary,
+                  ),
             timePickerTheme: TimePickerThemeData(
-              backgroundColor: p.surface,
+              backgroundColor: surface,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(24),
               ),
-              dialBackgroundColor: p.accentSoft,
-              dialHandColor: p.inkPrimary,
+              dialBackgroundColor: chipBg,
+              dialHandColor: accent,
               dialTextColor: WidgetStateColor.resolveWith(
                 (states) => states.contains(WidgetState.selected)
-                    ? p.surface
-                    : p.inkPrimary,
+                    ? onAccent
+                    : textPrimary,
               ),
               hourMinuteColor: WidgetStateColor.resolveWith(
                 (states) => states.contains(WidgetState.selected)
-                    ? p.inkPrimary
-                    : p.accentSoft,
+                    ? accent
+                    : chipBg,
               ),
               hourMinuteTextColor: WidgetStateColor.resolveWith(
                 (states) => states.contains(WidgetState.selected)
-                    ? p.surface
-                    : p.inkPrimary,
+                    ? onAccent
+                    : textPrimary,
               ),
               dayPeriodColor: WidgetStateColor.resolveWith(
                 (states) => states.contains(WidgetState.selected)
-                    ? p.accentDeep
-                    : p.surface,
+                    ? (isDark ? const Color(0xFF1E844E) : p.accentDeep)
+                    : surface,
               ),
               dayPeriodTextColor: WidgetStateColor.resolveWith(
                 (states) => states.contains(WidgetState.selected)
-                    ? p.surface
-                    : p.inkSecondary,
+                    ? onAccent
+                    : textSecondary,
               ),
-              dayPeriodBorderSide: BorderSide(color: p.border),
+              dayPeriodBorderSide: BorderSide(
+                color: isDark ? const Color(0xFF323544) : p.border,
+              ),
               helpTextStyle: TextStyle(
-                color: p.inkSecondary,
+                color: textSecondary,
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
               ),
               confirmButtonStyle: TextButton.styleFrom(
-                foregroundColor: p.inkPrimary,
+                foregroundColor: isDark ? const Color(0xFF4ADE80) : p.inkPrimary,
                 textStyle: const TextStyle(fontWeight: FontWeight.w700),
               ),
               cancelButtonStyle: TextButton.styleFrom(
-                foregroundColor: p.inkSecondary,
+                foregroundColor: textSecondary,
                 textStyle: const TextStyle(fontWeight: FontWeight.w600),
               ),
             ),
@@ -3039,7 +3428,10 @@ class _DoseTimingsSheetState extends State<_DoseTimingsSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final p = widget.palette;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final p = isDark
+        ? _MedsCalendarScreenState._medsDark
+        : HomePalette.sageWellness;
     const slots = [
       ('morning', 'Morning', Icons.wb_sunny_outlined),
       ('afternoon', 'Afternoon', Icons.light_mode_outlined),
@@ -3059,7 +3451,7 @@ class _DoseTimingsSheetState extends State<_DoseTimingsSheet> {
                 width: 36,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: p.border,
+                  color: isDark ? const Color(0xFF3A3D4C) : p.border,
                   borderRadius: BorderRadius.circular(99),
                 ),
               ),
@@ -3085,7 +3477,9 @@ class _DoseTimingsSheetState extends State<_DoseTimingsSheet> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF9EAEA),
+                  color: isDark
+                      ? const Color(0xFF331B1E)
+                      : const Color(0xFFF9EAEA),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
                     color: p.danger.withValues(alpha: 0.45),
@@ -3121,7 +3515,7 @@ class _DoseTimingsSheetState extends State<_DoseTimingsSheet> {
               return Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Material(
-                  color: Colors.white,
+                  color: isDark ? const Color(0xFF1E2028) : Colors.white,
                   borderRadius: BorderRadius.circular(14),
                   child: InkWell(
                     onTap: () => _pick(key),
@@ -3133,11 +3527,20 @@ class _DoseTimingsSheetState extends State<_DoseTimingsSheet> {
                       ),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: p.border),
+                        border: Border.all(
+                          color:
+                              isDark ? const Color(0xFF2A2C36) : p.border,
+                        ),
                       ),
                       child: Row(
                         children: [
-                          Icon(icon, size: 19, color: p.accentDeep),
+                          Icon(
+                            icon,
+                            size: 19,
+                            color: isDark
+                                ? const Color(0xFFD4D6E0)
+                                : p.accentDeep,
+                          ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Column(
@@ -3198,8 +3601,9 @@ class _DoseTimingsSheetState extends State<_DoseTimingsSheet> {
                   Navigator.of(context).pop(safeMap);
                 },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: p.inkPrimary,
-                  foregroundColor: p.surface,
+                  backgroundColor:
+                      isDark ? const Color(0xFF1E844E) : p.inkPrimary,
+                  foregroundColor: isDark ? Colors.white : p.surface,
                   elevation: 0,
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(

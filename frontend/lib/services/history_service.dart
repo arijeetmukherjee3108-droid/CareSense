@@ -1,8 +1,9 @@
+import 'package:frontend/core/user_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 
 class HistoryService {
-  static const String _key = 'screening_history';
+  static String get _key => UserStorage.key('screening_history');
 
   static Future<List<Map<String, dynamic>>> getHistory() async {
     final prefs = await SharedPreferences.getInstance();

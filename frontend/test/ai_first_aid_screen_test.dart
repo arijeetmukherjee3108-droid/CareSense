@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/core/user_storage.dart';
 import 'package:frontend/screens/ai_first_aid_screen.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -51,15 +52,18 @@ void main() {
   });
 
   setUp(() {
+    final now = DateTime.now();
+    final todayIso =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
     SharedPreferences.setMockInitialValues({
-      'saved_medications': jsonEncode([
+      UserStorage.key('saved_medications'): jsonEncode([
         {
           'id': 'm1',
           'name': 'Paracetamol',
           'dosage': '500 mg',
           'schedule_type': 'daily',
           'slot_doses': {'morning': '1'},
-          'start_date': '2026-12-28',
+          'start_date': todayIso,
           'duration_days': 5,
         },
       ]),
@@ -89,52 +93,54 @@ void main() {
     await tester.pumpWidget(buildSubject(attachMeds: true));
     await tester.pumpAndSettle();
 
-    expect(find.text('CareSense AI'), findsAtLeastNWidgets(2));
-    expect(find.text('Dermatology & medication support'), findsOneWidget);
-    // Reload / clear button AND top-right sparkle badge are completely removed
+    expect(find.text('CareSense AI'), findsOneWidget);
+    expect(find.text('CARESENSE'), findsOneWidget);
+    expect(find.text('Dermatology & medication support'), findsNothing);
+    // Reload / clear button AND sparkle badge are completely removed
     expect(find.byIcon(Icons.refresh_rounded), findsNothing);
     expect(find.byTooltip('Reset chat'), findsNothing);
-    // Only the welcome AI bubble renders auto_awesome_rounded
-    expect(find.byIcon(Icons.auto_awesome_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.auto_awesome_rounded), findsNothing);
 
-    // Dynamic meds-first starter suggestion rendered
+    // Dynamic meds-first starter suggestion rendered (without north_east arrow)
     expect(find.text('What should I know about taking Paracetamol?'), findsOneWidget);
+    expect(find.byIcon(Icons.north_east_rounded), findsNothing);
 
-    // Gemini-style composer placeholder + no inner filled box
+    // Editorial composer placeholder + no inner filled box
     expect(find.text('Ask CareSense'), findsOneWidget);
     final textField = tester.widget<TextField>(find.byType(TextField));
     expect(textField.decoration?.filled, isFalse);
     expect(textField.decoration?.fillColor, Colors.transparent);
     expect(textField.decoration?.border, InputBorder.none);
 
-    // Both top pill and composer pill show My meds: On
-    expect(find.text('My meds: On'), findsNWidgets(2));
+    // Single My meds chip lives exclusively inside the composer
+    expect(find.text('My meds'), findsOneWidget);
 
-    // Switch category to Dermatology -> selected pill turns #1F2B21
+    // Open context selector pill in header and switch to Dermatology
+    expect(find.text('All topics'), findsOneWidget);
+    await tester.tap(find.text('All topics'));
+    await tester.pumpAndSettle();
+    expect(find.text('Skin & medication knowledge'), findsOneWidget);
+    expect(find.text('Focus on skin spots & care'), findsOneWidget);
+    expect(find.text('Focus on dosages & prescriptions'), findsOneWidget);
     await tester.tap(find.text('Dermatology'));
     await tester.pumpAndSettle();
-    final dermPill = tester.widget<AnimatedContainer>(
-      find.ancestor(
-        of: find.text('Dermatology'),
-        matching: find.byType(AnimatedContainer),
-      ).first,
-    );
-    expect((dermPill.decoration as BoxDecoration).color, const Color(0xFF1F2B21));
+    expect(find.text('Dermatology'), findsOneWidget);
+    expect(find.text('All topics'), findsNothing);
 
-    // Toggle meds context off via the composer pill -> syncs top pill & switches starter suggestions
-    await tester.tap(find.text('My meds: On').last);
+    // Toggle meds context off via the composer pill -> switches starter suggestions
+    await tester.tap(find.text('My meds'));
     await tester.pumpAndSettle();
-    expect(find.text('My meds: Off'), findsNWidgets(2));
     expect(find.text('What should I know about taking Paracetamol?'), findsNothing);
     expect(find.text('Basic home care for a mild fever or cold?'), findsOneWidget);
 
-    // Toggle back ON from the top pill -> composer pill stays in sync & meds starter returns
-    await tester.ensureVisible(find.text('My meds: Off').first);
+    // Toggle back ON -> meds starter returns
+    await tester.tap(find.text('My meds'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('My meds: Off').first);
-    await tester.pumpAndSettle();
-    expect(find.text('My meds: On'), findsNWidgets(2));
     expect(find.text('What should I know about taking Paracetamol?'), findsOneWidget);
+
+    // Micro-disclaimer sits underneath the composer without info icon
+    expect(find.text('Informational only — not a medical diagnosis.'), findsOneWidget);
+    expect(find.byIcon(Icons.info_outline_rounded), findsNothing);
 
     expect(tester.takeException(), isNull);
   });
@@ -153,12 +159,14 @@ void main() {
     await tester.pumpWidget(buildSubject(client: client));
     await tester.pumpAndSettle();
 
-    // Enter multi-line text -> send button turns #1F2B21
+    // Enter multi-line text -> send button turns #18241D in Light Mode & follow-ups auto-hide
     await tester.enterText(
       find.byType(TextField),
       'Can I take Paracetamol after food with a mild fever?',
     );
     await tester.pumpAndSettle();
+
+    expect(find.text('Basic home care for a mild fever or cold?'), findsNothing);
 
     final sendButton = tester.widget<AnimatedContainer>(
       find.ancestor(
@@ -166,7 +174,7 @@ void main() {
         matching: find.byType(AnimatedContainer),
       ).first,
     );
-    expect((sendButton.decoration as BoxDecoration).color, const Color(0xFF1F2B21));
+    expect((sendButton.decoration as BoxDecoration).color, const Color(0xFF18241D));
 
     await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
     await tester.pump();
@@ -200,17 +208,19 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Typing indicator disposed cleanly; sources start collapsed behind Sources (1)
+    // Typing indicator disposed cleanly; sources start collapsed behind "1 source"
     expect(find.text('Thinking...'), findsNothing);
-    expect(find.text('Sources (1)'), findsOneWidget);
+    expect(find.text('1 source'), findsOneWidget);
+    expect(find.byIcon(Icons.menu_book_rounded), findsNothing);
     expect(
       find.text('Indian Pharmacopoeia Guidelines on Safe Over-the-Counter Analgesic Dosing'),
       findsNothing,
     );
 
-    // Expanding Sources (1) reveals the source chip smoothly
-    await tester.tap(find.text('Sources (1)'));
+    // Expanding "1 source" reveals the horizontal numbered source chip smoothly
+    await tester.tap(find.text('1 source'));
     await tester.pumpAndSettle();
+    expect(find.text('1'), findsOneWidget);
     expect(
       find.text('Indian Pharmacopoeia Guidelines on Safe Over-the-Counter Analgesic Dosing'),
       findsOneWidget,
@@ -254,7 +264,7 @@ void main() {
     expect((medsList.first as Map)['slot_doses'], {'morning': '1'});
 
     // No sources toggle rendered for greeting reply
-    expect(find.textContaining('Sources ('), findsNothing);
+    expect(find.textContaining('source'), findsNothing);
     expect(find.text('Hi! I am CareSense AI. What would you like to ask?'), findsOneWidget);
   });
 
@@ -298,9 +308,8 @@ void main() {
     expect(firstMed['slot_doses'], {'morning': '1'});
 
     // Toggle meds context OFF via composer pill
-    await tester.tap(find.text('My meds: On').last);
+    await tester.tap(find.text('My meds'));
     await tester.pumpAndSettle();
-    expect(find.text('My meds: Off'), findsNWidgets(2));
 
     // Turn 2 with meds context OFF -> earlier meds turn MUST be stripped from history
     await tester.enterText(find.byType(TextField), 'What are my saved meds?');
@@ -438,5 +447,129 @@ void main() {
     expect(requests[2].containsKey('skin_context'), isFalse);
     expect(requests[2].containsKey('screening_context'), isFalse);
     expect(requests[2].containsKey('history'), isFalse);
+  });
+
+  testWidgets('Neutral Obsidian + Deep Forest dark mode & live Light/Dark switch render cleanly at 360px', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final client = MockClient((_) async => http.Response(
+          jsonEncode({
+            'reply': 'Paracetamol is best taken after food if you have stomach sensitivity.',
+            'sources': [
+              {'title': 'Analgesic Dosing Guide', 'category': 'medication'},
+            ],
+            'follow_ups': ['Any side effects?'],
+            'is_urgent': false,
+          }),
+          200,
+        ));
+
+    final modeNotifier = ValueNotifier<ThemeMode>(ThemeMode.dark);
+    addTearDown(modeNotifier.dispose);
+
+    await tester.pumpWidget(
+      ValueListenableBuilder<ThemeMode>(
+        valueListenable: modeNotifier,
+        builder: (_, mode, _) => MaterialApp(
+          theme: ThemeData.light(),
+          darkTheme: ThemeData.dark(),
+          themeMode: mode,
+          home: AIFirstAidScreen(
+            httpClient: client,
+            attachMedsByDefault: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Pure Neutral Obsidian canvas
+    final darkScaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(darkScaffold.backgroundColor, const Color(0xFF121215));
+
+    // Context picker pill in header defaults to "All topics" with #22242E fill & #343848 border on #18191F header
+    expect(find.text('All topics'), findsOneWidget);
+    final darkPill = tester.widget<Container>(
+      find.ancestor(of: find.text('All topics'), matching: find.byType(Container)).first,
+    );
+    final darkPillDeco = darkPill.decoration as BoxDecoration;
+    expect(darkPillDeco.color, const Color(0xFF22242E));
+    expect((darkPillDeco.border as Border).top.color, const Color(0xFF343848));
+    final darkHeader = tester.widget<Container>(
+      find.ancestor(of: find.text('CareSense AI'), matching: find.byType(Container)).first,
+    );
+    expect((darkHeader.decoration as BoxDecoration).color, const Color(0xFF18191F));
+
+    // Selecting Dermatology tints Dark Mode pill border to #265C40
+    await tester.tap(find.text('All topics'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Dermatology'));
+    await tester.pumpAndSettle();
+    final filteredPill = tester.widget<Container>(
+      find.ancestor(of: find.text('Dermatology'), matching: find.byType(Container)).first,
+    );
+    expect(((filteredPill.decoration as BoxDecoration).border as Border).top.color, const Color(0xFF265C40));
+
+    // Active 'My meds' chip inside composer uses #163023 with #24543B border
+    final medsPill = tester.widget<AnimatedContainer>(
+      find.ancestor(of: find.text('My meds'), matching: find.byType(AnimatedContainer)).first,
+    );
+    final medsDeco = medsPill.decoration as BoxDecoration;
+    expect(medsDeco.color, const Color(0xFF163023));
+    expect((medsDeco.border as Border).top.color, const Color(0xFF24543B));
+
+    // Disabled send button uses #242630
+    final disabledSend = tester.widget<AnimatedContainer>(
+      find.ancestor(of: find.byIcon(Icons.arrow_upward_rounded), matching: find.byType(AnimatedContainer)).first,
+    );
+    expect((disabledSend.decoration as BoxDecoration).color, const Color(0xFF242630));
+
+    // Enter text -> enabled send button uses high-contrast #F2F3F7 with #121215 arrow
+    await tester.enterText(find.byType(TextField), 'hii');
+    await tester.pumpAndSettle();
+    final enabledSend = tester.widget<AnimatedContainer>(
+      find.ancestor(of: find.byIcon(Icons.arrow_upward_rounded), matching: find.byType(AnimatedContainer)).first,
+    );
+    expect((enabledSend.decoration as BoxDecoration).color, const Color(0xFFF2F3F7));
+
+    // Send message -> user bubble uses neutral graphite #23252F (no green bubble)
+    await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+    await tester.pumpAndSettle();
+    final userBubble = tester.widget<Container>(
+      find.ancestor(of: find.text('hii'), matching: find.byType(Container)).first,
+    );
+    final userDeco = userBubble.decoration as BoxDecoration;
+    expect(userDeco.color, const Color(0xFF23252F));
+    expect(userDeco.gradient, isNull);
+    expect(tester.takeException(), isNull);
+
+    // Live toggle to Light Mode switches canvas to shared Sage canvas #E5E8CE, rounded #FAFBF7 header & #ECEFD9 pill
+    modeNotifier.value = ThemeMode.light;
+    await tester.pumpAndSettle();
+    final lightScaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(lightScaffold.backgroundColor, const Color(0xFFE5E8CE));
+    final lightHeader = tester.widget<Container>(
+      find.ancestor(of: find.text('CareSense AI'), matching: find.byType(Container)).first,
+    );
+    final lightHeaderDeco = lightHeader.decoration as BoxDecoration;
+    expect(lightHeaderDeco.color, const Color(0xFFFAFBF7));
+    expect(
+      lightHeaderDeco.borderRadius,
+      const BorderRadius.vertical(bottom: Radius.circular(24)),
+    );
+    final lightPill = tester.widget<Container>(
+      find.ancestor(of: find.text('Dermatology'), matching: find.byType(Container)).first,
+    );
+    expect((lightPill.decoration as BoxDecoration).color, const Color(0xFFECEFD9));
+    final lightUserBubble = tester.widget<Container>(
+      find.ancestor(of: find.text('hii'), matching: find.byType(Container)).first,
+    );
+    expect((lightUserBubble.decoration as BoxDecoration).color, const Color(0xFF18241D));
+    expect(tester.takeException(), isNull);
   });
 }

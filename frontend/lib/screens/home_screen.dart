@@ -4,9 +4,12 @@ import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:frontend/widgets/app_walkthrough_overlay.dart';
 import 'package:frontend/widgets/care_sense_toast.dart';
+import 'package:frontend/widgets/quick_log_dose_sheet.dart';
 import 'package:frontend/core/app_routes.dart';
 import 'package:frontend/core/home_palette.dart';
+import 'package:frontend/core/user_storage.dart';
 import 'package:frontend/screens/ai_first_aid_screen.dart';
 import 'package:frontend/screens/meds_calendar_screen.dart';
 import 'package:frontend/screens/prescription_screen.dart';
@@ -360,14 +363,24 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  static const HomePalette _p = HomePalette.active;
-
   int _selectedIndex = 0;
   bool _isProgrammaticJump = false;
   int _pendingDosesCount = 0;
   int _chatRequestToken = 0;
   int _chatRefreshToken = 0;
   int _profileRefreshToken = 0;
+
+  final GlobalKey _wkDailyScheduleKey = GlobalKey();
+  final GlobalKey _wkSkinCheckKey = GlobalKey();
+  final GlobalKey _wkHealthProfileKey = GlobalKey();
+  final GlobalKey _wkAdherenceKey = GlobalKey();
+  final GlobalKey _wkScanRxKey = GlobalKey();
+  final GlobalKey _wkChatFilterKey = GlobalKey();
+  final GlobalKey _wkChatInputKey = GlobalKey();
+  final GlobalKey _wkProfileStatsKey = GlobalKey();
+  final GlobalKey _wkProfilePrefsKey = GlobalKey();
+  late final AppWalkthroughController _walkthroughController;
+  int _walkthroughTriggerToken = 0;
   bool _chatMedsDirty = false;
   int _medFocusRequestId = 0;
   MedFocusTarget? _medFocusTarget;
@@ -393,18 +406,20 @@ class _HomeScreenState extends State<HomeScreen> {
     return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
   }
 
-  Widget _buildNavAvatar({required bool active}) {
+  Widget _buildNavAvatar({required bool active, bool isDark = false}) {
     final user = _safeCurrentUser();
     final rawName = user?.displayName ?? 'Friend';
     return Container(
-      width: 24,
-      height: 24,
+      width: 22,
+      height: 22,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: const Color(0xFF789575),
+        color: isDark ? const Color(0xFF252730) : const Color(0xFFE8E6DC),
         border: Border.all(
-          color: active ? const Color(0xFF1F2B21) : const Color(0xFF9EB09F),
-          width: 1.5,
+          color: isDark
+              ? (active ? const Color(0xFFFFFFFF) : const Color(0xFF3A3C48))
+              : (active ? const Color(0xFF1B2B21) : const Color(0xFFC8C6BA)),
+          width: active ? 1.5 : 1.0,
         ),
         image: user?.photoURL != null
             ? DecorationImage(
@@ -417,9 +432,15 @@ class _HomeScreenState extends State<HomeScreen> {
           ? Center(
               child: Text(
                 _initialsFromName(rawName),
-                style: const TextStyle(
-                  color: Color(0xFFFAFBF7),
-                  fontSize: 9,
+                style: TextStyle(
+                  color: isDark
+                      ? (active
+                          ? const Color(0xFFFFFFFF)
+                          : const Color(0xFFB4B6C2))
+                      : (active
+                          ? const Color(0xFF1B2B21)
+                          : const Color(0xFF5D6A61)),
+                  fontSize: 8.5,
                   fontWeight: FontWeight.w800,
                 ),
               ),
@@ -435,6 +456,182 @@ class _HomeScreenState extends State<HomeScreen> {
     SyncService.syncCompletedTick.addListener(_markChatMedsDirty);
     DoseLogService.changesTick.addListener(_markChatMedsDirty);
     HomeScreen._activeChatOpener = _openChatWithContext;
+
+    _walkthroughController = AppWalkthroughController(
+      contextProvider: () => context,
+    );
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _maybeAutoStartTabWalkthrough(_selectedIndex);
+    });
+  }
+
+  String _tabKeyForIndex(int index) {
+    switch (index) {
+      case 0:
+        return 'home';
+      case 1:
+        return 'meds';
+      case 2:
+        return 'chat';
+      case 3:
+        return 'profile';
+      default:
+        return 'home';
+    }
+  }
+
+  String _tabLabelForIndex(int index) {
+    switch (index) {
+      case 0:
+        return 'Home';
+      case 1:
+        return 'Meds';
+      case 2:
+        return 'AI Chat';
+      case 3:
+        return 'Profile';
+      default:
+        return 'Home';
+    }
+  }
+
+  List<WalkthroughStep> _stepsForTab(int index) {
+    switch (index) {
+      case 0:
+        return [
+          WalkthroughStep(
+            targetKey: _wkDailyScheduleKey,
+            title: 'Your Daily Routine',
+            description:
+                "See due doses at a glance and mark them taken right from Home.",
+            borderRadius: 20,
+          ),
+          WalkthroughStep(
+            targetKey: _wkSkinCheckKey,
+            title: 'Skin Spot Check',
+            description:
+                'Snap or upload a skin spot for instant screening with a Grad-CAM focus map.',
+            borderRadius: 18,
+          ),
+          WalkthroughStep(
+            targetKey: _wkHealthProfileKey,
+            title: 'Health Profile',
+            description:
+                'Keep allergies and conditions updated so prescription alerts stay accurate.',
+            borderRadius: 18,
+          ),
+        ];
+      case 1:
+        return [
+          WalkthroughStep(
+            targetKey: _wkAdherenceKey,
+            title: 'Track Adherence',
+            description:
+                'Review your 7-day and 30-day progress and export reports anytime.',
+            borderRadius: 20,
+          ),
+          WalkthroughStep(
+            targetKey: _wkScanRxKey,
+            title: 'Scan Prescriptions',
+            description:
+                'Upload a handwritten Rx to auto-extract medicines and set offline reminders.',
+            borderRadius: 99,
+          ),
+        ];
+      case 2:
+        return [
+          WalkthroughStep(
+            targetKey: _wkChatFilterKey,
+            title: 'Personalized Context',
+            description:
+                'Filter topics or toggle My meds so answers adapt to your schedule.',
+            borderRadius: 18,
+          ),
+          WalkthroughStep(
+            targetKey: _wkChatInputKey,
+            title: 'AI Health Assistant',
+            description:
+                'Ask about first aid, medication doubts, or follow up on your skin results.',
+            borderRadius: 28,
+          ),
+        ];
+      case 3:
+        return [
+          WalkthroughStep(
+            targetKey: _wkProfileStatsKey,
+            title: 'Your Health History',
+            description:
+                'Jump straight into past screenings or review your active medication count.',
+            borderRadius: 18,
+          ),
+          WalkthroughStep(
+            targetKey: _wkProfilePrefsKey,
+            title: 'Controls & Replay',
+            description:
+                'Manage reminders, switch themes, or replay this walkthrough anytime.',
+            borderRadius: 20,
+          ),
+        ];
+      default:
+        return const [];
+    }
+  }
+
+  Future<void> _maybeStartTabWalkthroughAfterSettle(int tabIndex) async {
+    final token = ++_walkthroughTriggerToken;
+    final tabKey = _tabKeyForIndex(tabIndex);
+    final userId = await WalkthroughService.currentUserId();
+
+    final shouldShow = await WalkthroughService.shouldShowForTab(
+      tabKey,
+      userId: userId,
+    );
+    if (!shouldShow || !mounted || token != _walkthroughTriggerToken) return;
+    if (_selectedIndex != tabIndex) return;
+
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || token != _walkthroughTriggerToken) return;
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    if (!mounted || token != _walkthroughTriggerToken) return;
+    if (_selectedIndex != tabIndex) return;
+
+    await _walkthroughController.startTabTour(
+      userId: userId,
+      tabKey: tabKey,
+      tabLabel: _tabLabelForIndex(tabIndex),
+      steps: _stepsForTab(tabIndex),
+    );
+  }
+
+  Future<void> _maybeAutoStartTabWalkthrough(int tabIndex) =>
+      _maybeStartTabWalkthroughAfterSettle(tabIndex);
+
+  Future<void> _replayWalkthroughFromProfile() async {
+    final userId = await WalkthroughService.currentUserId();
+    await WalkthroughService.resetForReplay(userId);
+    if (!mounted) return;
+    _walkthroughTriggerToken++;
+    _walkthroughController.dismiss();
+
+    final wasOnHome = _selectedIndex == 0;
+    if (!wasOnHome) {
+      HapticFeedback.selectionClick();
+      setState(() => _selectedIndex = 0);
+    }
+    await _animateToTab(0);
+    if (!mounted) return;
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    if (!mounted) return;
+
+    await _walkthroughController.startTabTour(
+      userId: userId,
+      tabKey: 'home',
+      tabLabel: 'Home',
+      steps: _stepsForTab(0),
+    );
   }
 
   void _markChatMedsDirty() {
@@ -454,6 +651,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _walkthroughController.dispose();
     SyncService.syncCompletedTick.removeListener(_markChatMedsDirty);
     DoseLogService.changesTick.removeListener(_markChatMedsDirty);
     _pageController.dispose();
@@ -463,7 +661,7 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  void _animateToTab(int targetIndex) {
+  Future<void> _animateToTab(int targetIndex) async {
     if (!_pageController.hasClients) {
       _isProgrammaticJump = false;
       return;
@@ -474,15 +672,15 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
     _isProgrammaticJump = true;
-    _pageController
-        .animateToPage(
-          targetIndex,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOutCubic,
-        )
-        .whenComplete(() {
+    try {
+      await _pageController.animateToPage(
+        targetIndex,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+      );
+    } finally {
       _isProgrammaticJump = false;
-    });
+    }
   }
 
   void _onPageChanged(int index) {
@@ -490,29 +688,41 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_isProgrammaticJump) return;
     if (_selectedIndex != index) {
       HapticFeedback.selectionClick();
+      if (_walkthroughController.isShowing) {
+        _walkthroughController.dismiss();
+      }
       if (index == 3) _profileRefreshToken++;
       setState(() => _selectedIndex = index);
     }
     _maybeRefreshChatIfDirty(index);
   }
 
-  void _switchTab(int index) {
+  Future<void> _switchTab(int index, {bool scheduleWalkthrough = true}) async {
     FocusManager.instance.primaryFocus?.unfocus();
     final changed = _selectedIndex != index;
     if (changed) {
       HapticFeedback.selectionClick();
+      if (_walkthroughController.isShowing) {
+        _walkthroughController.dismiss();
+      }
       if (index == 3) _profileRefreshToken++;
       setState(() => _selectedIndex = index);
     }
-    _animateToTab(index);
+    await _animateToTab(index);
+    if (changed && scheduleWalkthrough && mounted) {
+      await _maybeStartTabWalkthroughAfterSettle(index);
+    }
     _maybeRefreshChatIfDirty(index);
   }
 
-  void _openMeds({MedFocusTarget? focusTarget}) {
+  Future<void> _openMeds({MedFocusTarget? focusTarget}) async {
     FocusManager.instance.primaryFocus?.unfocus();
     final changed = _selectedIndex != 1;
     if (changed) {
       HapticFeedback.selectionClick();
+      if (_walkthroughController.isShowing) {
+        _walkthroughController.dismiss();
+      }
     }
     setState(() {
       _selectedIndex = 1;
@@ -525,16 +735,23 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       }
     });
-    _animateToTab(1);
+    await _animateToTab(1);
+    if (changed && mounted) {
+      await _maybeStartTabWalkthroughAfterSettle(1);
+    }
   }
 
-  void _openChatWithContext({
+  Future<void> _openChatWithContext({
     String? prompt,
     String? category,
     Map<String, dynamic>? screeningContext,
     bool attachMeds = false,
-  }) {
+  }) async {
     FocusManager.instance.primaryFocus?.unfocus();
+    final changed = _selectedIndex != 2;
+    if (changed && _walkthroughController.isShowing) {
+      _walkthroughController.dismiss();
+    }
     setState(() {
       _chatInitialPrompt = prompt;
       _chatInitialCategory = category;
@@ -547,17 +764,25 @@ class _HomeScreenState extends State<HomeScreen> {
       _chatMedsDirty = false;
       _selectedIndex = 2;
     });
-    _animateToTab(2);
+    await _animateToTab(2);
+    if (changed && mounted) {
+      await _maybeStartTabWalkthroughAfterSettle(2);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final HomePalette shellPalette = HomePalette.of(context);
     final List<Widget> pages = [
       _KeepAliveTab(
         pageController: _pageController,
         pageIndex: 0,
         child: HomeDashboard(
-          palette: _p,
+          palette: shellPalette,
+          dailyScheduleKey: _wkDailyScheduleKey,
+          skinCheckKey: _wkSkinCheckKey,
+          healthProfileKey: _wkHealthProfileKey,
           onPendingCountChanged: (count) {
             if (mounted && _pendingDosesCount != count) {
               setState(() => _pendingDosesCount = count);
@@ -580,6 +805,8 @@ class _HomeScreenState extends State<HomeScreen> {
         pageIndex: 1,
         child: MedsCalendarScreen(
           focusTarget: _medFocusTarget,
+          adherenceCardKey: _wkAdherenceKey,
+          scanPrescriptionKey: _wkScanRxKey,
           onAskAI: ({prompt, category, attachMeds = false}) {
             _openChatWithContext(
               prompt: prompt,
@@ -599,6 +826,8 @@ class _HomeScreenState extends State<HomeScreen> {
           attachMedsByDefault: _chatAttachMeds,
           requestToken: _chatRequestToken,
           refreshToken: _chatRefreshToken,
+          filterBarKey: _wkChatFilterKey,
+          chatInputKey: _wkChatInputKey,
         ),
       ),
       _KeepAliveTab(
@@ -607,42 +836,69 @@ class _HomeScreenState extends State<HomeScreen> {
         child: ProfileScreen(
           onOpenMeds: () => _openMeds(),
           refreshToken: _profileRefreshToken,
+          quickStatsKey: _wkProfileStatsKey,
+          preferencesKey: _wkProfilePrefsKey,
+          onStartWalkthrough: _replayWalkthroughFromProfile,
         ),
       ),
     ];
 
+    final overlayStyle = isDark
+        ? const SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: Brightness.light,
+            statusBarBrightness: Brightness.dark,
+            systemNavigationBarColor: Color(0xFF16171C),
+            systemNavigationBarIconBrightness: Brightness.light,
+            systemNavigationBarDividerColor: Colors.transparent,
+            systemNavigationBarContrastEnforced: false,
+          )
+        : const SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: Brightness.dark,
+            statusBarBrightness: Brightness.light,
+            systemNavigationBarColor: Color(0xFFFAF9F4),
+            systemNavigationBarIconBrightness: Brightness.dark,
+            systemNavigationBarDividerColor: Colors.transparent,
+            systemNavigationBarContrastEnforced: false,
+          );
+    SystemChrome.setSystemUIOverlayStyle(overlayStyle);
+
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
-        systemNavigationBarColor: Color(0xFFE5E8CE),
-        systemNavigationBarIconBrightness: Brightness.dark,
-      ),
+      value: overlayStyle,
       child: Scaffold(
         extendBody: false,
-        body: PageView(
-          controller: _pageController,
-          physics: const BouncingScrollPhysics(),
-          allowImplicitScrolling: true,
-          onPageChanged: _onPageChanged,
-          children: pages,
-        ),
-        bottomNavigationBar: ColoredBox(
-          color: _p.canvas,
-          child: SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-              child: _SlidingBottomDock(
-                pageController: _pageController,
-                selectedIndex: _selectedIndex,
-                pendingDosesCount: _pendingDosesCount,
-                onTabSelected: _switchTab,
-                avatarBuilder: (active) => _buildNavAvatar(active: active),
-              ),
-            ),
+        backgroundColor: shellPalette.canvas,
+        body: NotificationListener<ScrollEndNotification>(
+          onNotification: (notification) {
+            if (!_isProgrammaticJump &&
+                notification.metrics.axis == Axis.horizontal &&
+                _pageController.hasClients) {
+              final page = _pageController.page;
+              if (page != null) {
+                final settled = page.round().clamp(0, pages.length - 1);
+                if ((page - settled).abs() < 0.05) {
+                  _maybeStartTabWalkthroughAfterSettle(settled);
+                }
+              }
+            }
+            return false;
+          },
+          child: PageView(
+            controller: _pageController,
+            physics: const BouncingScrollPhysics(),
+            allowImplicitScrolling: true,
+            onPageChanged: _onPageChanged,
+            children: pages,
           ),
+        ),
+        bottomNavigationBar: _DockedBottomBar(
+          selectedIndex: _selectedIndex,
+          pendingDosesCount: _pendingDosesCount,
+          isDark: isDark,
+          onTabSelected: _switchTab,
+          avatarBuilder: (active) =>
+              _buildNavAvatar(active: active, isDark: isDark),
         ),
       ),
     );
@@ -661,6 +917,9 @@ class HomeDashboard extends StatefulWidget {
   final DateTime? nowOverride;
   final List<ScheduledDoseItem>? doseItemsOverride;
   final Map<String, dynamic>? profileOverride;
+  final GlobalKey? dailyScheduleKey;
+  final GlobalKey? skinCheckKey;
+  final GlobalKey? healthProfileKey;
 
   const HomeDashboard({
     super.key,
@@ -674,6 +933,9 @@ class HomeDashboard extends StatefulWidget {
     this.nowOverride,
     this.doseItemsOverride,
     this.profileOverride,
+    this.dailyScheduleKey,
+    this.skinCheckKey,
+    this.healthProfileKey,
   });
 
   @override
@@ -682,7 +944,8 @@ class HomeDashboard extends StatefulWidget {
 
 class _HomeDashboardState extends State<HomeDashboard>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  HomePalette get _p => widget.palette ?? HomePalette.active;
+  bool get _isDark => Theme.of(context).brightness == Brightness.dark;
+  HomePalette get _p => widget.palette ?? HomePalette.of(context);
   Color get _bgCanvas => _p.canvas;
   Color get _bgWhite => _p.surface;
   Color get _coral => _p.accent;
@@ -735,11 +998,24 @@ class _HomeDashboardState extends State<HomeDashboard>
     _scrollController.addListener(_onScroll);
     SyncService.syncCompletedTick.addListener(_onSyncTick);
     DoseLogService.changesTick.addListener(_onSyncTick);
+    UserStorage.accountChangedTick.addListener(_onAccountChanged);
+    _loadDashboardData();
+  }
+
+  void _onAccountChanged() {
+    if (!mounted) return;
+    setState(() {
+      _todayItems = [];
+      _bloodGroup = null;
+      _allergyCount = 0;
+      _markingKey = null;
+    });
     _loadDashboardData();
   }
 
   @override
   void dispose() {
+    UserStorage.accountChangedTick.removeListener(_onAccountChanged);
     WidgetsBinding.instance.removeObserver(this);
     _entranceController.dispose();
     _scrollController.removeListener(_onScroll);
@@ -798,9 +1074,32 @@ class _HomeDashboardState extends State<HomeDashboard>
       border: Border.all(color: _border),
       boxShadow: [
         BoxShadow(
-          color: Colors.black.withValues(alpha: 0.03),
-          blurRadius: 12,
+          color: Colors.black.withValues(alpha: _isDark ? 0.28 : 0.03),
+          blurRadius: _isDark ? 16 : 12,
           offset: const Offset(0, 4),
+        ),
+      ],
+    );
+  }
+
+  BoxDecoration _heroCardDecoration({double radius = 18}) {
+    if (!_isDark) return _cardDecoration(radius: radius);
+    return BoxDecoration(
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF22242C), Color(0xFF191A20)],
+      ),
+      borderRadius: BorderRadius.circular(radius),
+      border: Border.all(
+        color: const Color(0xFF30323D),
+        width: 1.0,
+      ),
+      boxShadow: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: 0.38),
+          blurRadius: 20,
+          offset: const Offset(0, 8),
         ),
       ],
     );
@@ -847,7 +1146,8 @@ class _HomeDashboardState extends State<HomeDashboard>
       try {
         await prefs.reload();
       } catch (_) {}
-      final rawMedsStr = prefs.getString('saved_medications') ?? '[]';
+      final rawMedsStr =
+          prefs.getString(UserStorage.key('saved_medications')) ?? '[]';
       final decodedMeds = jsonDecode(rawMedsStr);
       final List<dynamic> meds = decodedMeds is List ? decodedMeds : [];
       final logs = await DoseLogService.getDoseLogs(lastDays: 2);
@@ -877,65 +1177,213 @@ class _HomeDashboardState extends State<HomeDashboard>
     await _loadDashboardData();
   }
 
-  Future<void> _markDoseTaken(ScheduledDoseItem item) async {
-    final key = '${item.medicationId}|${item.slot}';
-    if (_markingKey == key || item.isTaken) return;
-    HapticFeedback.mediumImpact();
+  ScheduledDoseItem _copyItemWithStatus(ScheduledDoseItem e, String status) {
+    return ScheduledDoseItem(
+      medicationId: e.medicationId,
+      name: e.name,
+      dosage: e.dosage,
+      slot: e.slot,
+      slotLabel: e.slotLabel,
+      doseAmount: e.doseAmount,
+      time24: e.time24,
+      time12: e.time12,
+      scheduledFor: e.scheduledFor,
+      status: status,
+    );
+  }
 
-    setState(() => _markingKey = key);
-    try {
-      if (widget.doseItemsOverride == null) {
+  Future<void> _recordDoseStatus(
+    ScheduledDoseItem item,
+    String status, {
+    bool syncAndReload = true,
+  }) async {
+    if (widget.doseItemsOverride == null) {
+      await DoseLogService.recordDoseLog(
+        medicationId: item.medicationId,
+        slot: item.slot,
+        doseAmount: item.doseAmount,
+        status: status,
+        scheduledFor: item.scheduledFor,
+      );
+      unawaited(
+        NotificationService.cancelSlotNotifications(
+          medicationId: item.medicationId,
+          day: item.scheduledFor,
+          slot: item.slot,
+        ),
+      );
+      if (syncAndReload) {
+        unawaited(SyncService.syncAll());
+        await _loadDashboardData();
+      }
+    } else {
+      setState(() {
+        _todayItems = _todayItems
+            .map(
+              (e) => (e.medicationId == item.medicationId &&
+                      e.slot == item.slot)
+                  ? _copyItemWithStatus(e, status)
+                  : e,
+            )
+            .toList();
+      });
+      _notifyPendingCount();
+    }
+  }
+
+  Future<void> _revertDoseStatus(
+    ScheduledDoseItem item,
+    String previousStatus,
+  ) async {
+    if (widget.doseItemsOverride == null) {
+      if (previousStatus == 'taken' ||
+          previousStatus == 'skipped' ||
+          previousStatus == 'snoozed') {
         await DoseLogService.recordDoseLog(
           medicationId: item.medicationId,
           slot: item.slot,
           doseAmount: item.doseAmount,
-          status: 'taken',
+          status: previousStatus,
           scheduledFor: item.scheduledFor,
         );
-        unawaited(
-          NotificationService.cancelSlotNotifications(
-            medicationId: item.medicationId,
-            day: item.scheduledFor,
-            slot: item.slot,
-          ),
-        );
-        unawaited(SyncService.syncAll());
-        await _loadDashboardData();
       } else {
-        setState(() {
-          _todayItems = _todayItems
-              .map(
-                (e) => (e.medicationId == item.medicationId &&
-                        e.slot == item.slot)
-                    ? ScheduledDoseItem(
-                        medicationId: e.medicationId,
-                        name: e.name,
-                        dosage: e.dosage,
-                        slot: e.slot,
-                        slotLabel: e.slotLabel,
-                        doseAmount: e.doseAmount,
-                        time24: e.time24,
-                        time12: e.time12,
-                        scheduledFor: e.scheduledFor,
-                        status: 'taken',
-                      )
-                    : e,
-              )
-              .toList();
-        });
-        _notifyPendingCount();
+        await DoseLogService.removeDoseLog(
+          medicationId: item.medicationId,
+          slot: item.slot,
+          scheduledFor: item.scheduledFor,
+        );
       }
+      unawaited(SyncService.syncAll());
+      await _loadDashboardData();
+    } else {
+      setState(() {
+        _todayItems = _todayItems
+            .map(
+              (e) => (e.medicationId == item.medicationId &&
+                      e.slot == item.slot)
+                  ? _copyItemWithStatus(e, previousStatus)
+                  : e,
+            )
+            .toList();
+      });
+      _notifyPendingCount();
+    }
+  }
+
+  Future<void> _markDoseTaken(ScheduledDoseItem item) async {
+    final key = '${item.medicationId}|${item.slot}';
+    if (_markingKey == key || item.isTaken) return;
+    final previousStatus = item.status;
+    HapticFeedback.lightImpact();
+
+    setState(() => _markingKey = key);
+    try {
+      await _recordDoseStatus(item, 'taken');
       if (mounted) {
-        showCareSenseToast(
+        CareSenseToast.showUndo(
           context,
-          '${item.name} marked taken',
-          aboveBottomNav: true,
-          duration: const Duration(seconds: 2),
+          message: 'Marked ${item.name} as taken',
+          onUndo: () => unawaited(_revertDoseStatus(item, previousStatus)),
         );
       }
     } finally {
       if (mounted) setState(() => _markingKey = null);
     }
+  }
+
+  void _showQuickLogSheet(
+    List<ScheduledDoseItem> slotDoses, {
+    required String eyebrowText,
+  }) {
+    if (slotDoses.isEmpty) return;
+    HapticFeedback.lightImpact();
+
+    final first = slotDoses.first;
+    final slotHeader = '${first.time12} · ${first.slotLabel}';
+
+    // Include already-logged doses from the same (time24, slot) bucket so the
+    // progress bar and LOGGED section reflect the full slot accurately.
+    final slotBucket = _todayItems
+        .where((e) => e.time24 == first.time24 && e.slot == first.slot)
+        .toList();
+    final sourceItems = slotBucket.isNotEmpty ? slotBucket : slotDoses;
+    final sortedItems = List<ScheduledDoseItem>.from(sourceItems)
+      ..sort((a, b) {
+        if (a.isPending != b.isPending) return a.isPending ? -1 : 1;
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
+
+    final itemByKey = <String, ScheduledDoseItem>{
+      for (final item in sortedItems)
+        '${item.medicationId}|${item.slot}': item,
+    };
+
+    final entries = sortedItems
+        .map(
+          (item) => QuickLogDoseEntry(
+            medicationId: item.medicationId,
+            name: item.name,
+            dosage: item.dosage,
+            slot: item.slot,
+            slotLabel: item.slotLabel,
+            doseAmount: item.doseAmount,
+            quantityLabel: _formatReminderQty(item),
+            status: item.status,
+          ),
+        )
+        .toList();
+
+    final revertNotifier = ValueNotifier<({String key, String status})?>(null);
+
+    showQuickLogDoseSheet(
+      context: context,
+      slotHeader: slotHeader,
+      initialEntries: entries,
+      revertNotifier: revertNotifier,
+      onLogSingle: (entry, status) async {
+        final item = itemByKey[entry.key];
+        if (item == null) return;
+        final previousStatus = item.status;
+        HapticFeedback.lightImpact();
+        await _recordDoseStatus(item, status);
+        itemByKey[entry.key] = _copyItemWithStatus(item, status);
+        if (mounted) {
+          CareSenseToast.showUndo(
+            context,
+            message: status == 'taken'
+                ? 'Marked ${item.name} as taken'
+                : 'Skipped ${item.name}',
+            onUndo: () {
+              itemByKey[entry.key] = _copyItemWithStatus(item, previousStatus);
+              revertNotifier.value = (key: entry.key, status: previousStatus);
+              unawaited(_revertDoseStatus(item, previousStatus));
+            },
+          );
+        }
+      },
+      onMarkAllTaken: (pendingEntries) async {
+        final toLog = pendingEntries
+            .map((e) => itemByKey[e.key])
+            .whereType<ScheduledDoseItem>()
+            .toList();
+        if (toLog.isEmpty) return;
+        for (final item in toLog) {
+          await _recordDoseStatus(item, 'taken', syncAndReload: false);
+        }
+        if (widget.doseItemsOverride == null) {
+          unawaited(SyncService.syncAll());
+          await _loadDashboardData();
+        }
+        if (mounted) {
+          showCareSenseToast(
+            context,
+            toLog.length == 1
+                ? 'Marked ${toLog.first.name} as taken'
+                : 'Marked ${toLog.length} doses taken',
+          );
+        }
+      },
+    ).whenComplete(revertNotifier.dispose);
   }
 
   User? _safeCurrentUser() {
@@ -1087,10 +1535,27 @@ class _HomeDashboardState extends State<HomeDashboard>
       ..sort((a, b) => a.scheduledFor.compareTo(b.scheduledFor));
     final subtitle = _remindersSummarySubtitle(items, now);
 
+    final isDark = _isDark;
+    final sheetBg = isDark ? const Color(0xFF16171C) : const Color(0xFFFAFBF7);
+    final sheetCardBg =
+        isDark ? const Color(0xFF1C1D22) : const Color(0xFFFFFFFF);
+    final sheetBorder =
+        isDark ? const Color(0xFF2A2C34) : const Color(0xFFD4DAC2);
+    final sheetTitle =
+        isDark ? const Color(0xFFFFFFFF) : const Color(0xFF1F2B21);
+    final sheetSub =
+        isDark ? const Color(0xFF9A9AA6) : const Color(0xFF58695A);
+    final sheetCloseBg =
+        isDark ? const Color(0xFF1E1F25) : const Color(0xFFFFFFFF);
+    final sheetCloseBorder =
+        isDark ? const Color(0xFF2E303A) : const Color(0xFFD4DAC2);
+    final sheetDivider =
+        isDark ? const Color(0xFF2A2C34) : const Color(0xFFECEFD9);
+
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFFFAFBF7),
+      backgroundColor: sheetBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
@@ -1109,7 +1574,7 @@ class _HomeDashboardState extends State<HomeDashboard>
                     width: 36,
                     height: 4,
                     decoration: BoxDecoration(
-                      color: const Color(0xFFD4DAC2),
+                      color: sheetBorder,
                       borderRadius: BorderRadius.circular(99),
                     ),
                   ),
@@ -1122,10 +1587,10 @@ class _HomeDashboardState extends State<HomeDashboard>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
+                          Text(
                             "Today's Reminders",
                             style: TextStyle(
-                              color: Color(0xFF1F2B21),
+                              color: sheetTitle,
                               fontSize: 20,
                               fontWeight: FontWeight.w700,
                               letterSpacing: -0.3,
@@ -1134,8 +1599,8 @@ class _HomeDashboardState extends State<HomeDashboard>
                           const SizedBox(height: 3),
                           Text(
                             subtitle,
-                            style: const TextStyle(
-                              color: Color(0xFF58695A),
+                            style: TextStyle(
+                              color: sheetSub,
                               fontSize: 13,
                             ),
                           ),
@@ -1149,14 +1614,14 @@ class _HomeDashboardState extends State<HomeDashboard>
                         width: 34,
                         height: 34,
                         decoration: BoxDecoration(
-                          color: const Color(0xFFFFFFFF),
+                          color: sheetCloseBg,
                           shape: BoxShape.circle,
-                          border: Border.all(color: const Color(0xFFD4DAC2)),
+                          border: Border.all(color: sheetCloseBorder),
                         ),
-                        child: const Icon(
+                        child: Icon(
                           Icons.close_rounded,
                           size: 18,
-                          color: Color(0xFF1F2B21),
+                          color: sheetTitle,
                         ),
                       ),
                     ),
@@ -1168,33 +1633,33 @@ class _HomeDashboardState extends State<HomeDashboard>
                     width: double.infinity,
                     padding: const EdgeInsets.all(18),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFFFFF),
+                      color: sheetCardBg,
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: const Color(0xFFD4DAC2)),
+                      border: Border.all(color: sheetBorder),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.04),
+                          color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.04),
                           blurRadius: 14,
                           offset: const Offset(0, 4),
                         ),
                       ],
                     ),
-                    child: const Column(
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           "You're all caught up — no pending reminders",
                           style: TextStyle(
-                            color: Color(0xFF1F2B21),
+                            color: sheetTitle,
                             fontSize: 14.5,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        SizedBox(height: 4),
+                        const SizedBox(height: 4),
                         Text(
                           'Scheduled medicines for today will show up here with live status.',
                           style: TextStyle(
-                            color: Color(0xFF58695A),
+                            color: sheetSub,
                             fontSize: 12.5,
                             height: 1.35,
                           ),
@@ -1205,12 +1670,12 @@ class _HomeDashboardState extends State<HomeDashboard>
                 else
                   Container(
                     decoration: BoxDecoration(
-                      color: const Color(0xFFFFFFFF),
+                      color: sheetCardBg,
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: const Color(0xFFD4DAC2)),
+                      border: Border.all(color: sheetBorder),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.04),
+                          color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.04),
                           blurRadius: 14,
                           offset: const Offset(0, 4),
                         ),
@@ -1230,10 +1695,10 @@ class _HomeDashboardState extends State<HomeDashboard>
                                 now: now,
                               ),
                               if (i < items.length - 1)
-                                const Divider(
+                                Divider(
                                   height: 1,
                                   thickness: 1,
-                                  color: Color(0xFFECEFD9),
+                                  color: sheetDivider,
                                 ),
                             ],
                           ],
@@ -1245,27 +1710,61 @@ class _HomeDashboardState extends State<HomeDashboard>
                 SizedBox(
                   width: double.infinity,
                   height: 50,
-                  child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.pop(sheetCtx);
-                      widget.onOpenMeds();
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF1F2B21),
-                      foregroundColor: const Color(0xFFFAFBF7),
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                    child: const Text(
-                      'Open full schedule',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
+                  child: isDark
+                      ? DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Color(0xFF1E844E),
+                                Color(0xFF16693D),
+                              ],
+                            ),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(16),
+                              onTap: () {
+                                Navigator.pop(sheetCtx);
+                                widget.onOpenMeds();
+                              },
+                              child: const Center(
+                                child: Text(
+                                  'Open full schedule',
+                                  style: TextStyle(
+                                    color: Color(0xFFFFFFFF),
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        )
+                      : ElevatedButton(
+                          onPressed: () {
+                            Navigator.pop(sheetCtx);
+                            widget.onOpenMeds();
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF18241D),
+                            foregroundColor: const Color(0xFFFAFBF7),
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                          child: const Text(
+                            'Open full schedule',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
                 ),
               ],
             ),
@@ -1285,54 +1784,82 @@ class _HomeDashboardState extends State<HomeDashboard>
 
     final Color badgeBg;
     final Color badgeFg;
+    Color? badgeBorder;
     final IconData badgeIcon;
     final String pillLabel;
     final Color pillBg;
     final Color pillFg;
+    Color? pillBorder;
 
     if (item.isTaken) {
-      badgeBg = const Color(0xFFE6EFE4);
-      badgeFg = const Color(0xFF4D6B4B);
+      badgeBg =
+          _isDark ? const Color(0xFF173325) : const Color(0xFFE7F2EC);
+      badgeFg =
+          _isDark ? const Color(0xFF4ADE80) : const Color(0xFF1F6E43);
       badgeIcon = Icons.check_rounded;
       pillLabel = 'Taken';
-      pillBg = const Color(0xFFE6EFE4);
-      pillFg = const Color(0xFF4D6B4B);
+      pillBg = badgeBg;
+      pillFg = badgeFg;
     } else if (item.isSkipped) {
-      badgeBg = const Color(0xFFF4F5EA);
-      badgeFg = const Color(0xFF58695A);
+      badgeBg =
+          _isDark ? const Color(0xFF25262E) : const Color(0xFFF4F5EA);
+      badgeFg =
+          _isDark ? const Color(0xFF9A9AA6) : const Color(0xFF58695A);
       badgeIcon = routineIcon;
       pillLabel = 'Skipped';
-      pillBg = const Color(0xFFF4F5EA);
-      pillFg = const Color(0xFF7D8E7E);
+      pillBg = badgeBg;
+      pillFg =
+          _isDark ? const Color(0xFF8E909E) : const Color(0xFF7D8E7E);
     } else if (item.isSnoozedAt(now)) {
-      badgeBg = const Color(0xFFFDF3E1);
-      badgeFg = const Color(0xFF9A6316);
+      badgeBg = _isDark
+          ? const Color(0xFFF5B951).withValues(alpha: 0.16)
+          : const Color(0xFFFDF3E1);
+      badgeFg =
+          _isDark ? const Color(0xFFF5B951) : const Color(0xFF9A6316);
       badgeIcon = Icons.snooze_rounded;
       pillLabel = 'Snoozed';
-      pillBg = const Color(0xFFFDF3E1);
-      pillFg = const Color(0xFF9A6316);
+      pillBg = badgeBg;
+      pillFg = badgeFg;
     } else if (isDoseMissed(item.scheduledFor, now: now)) {
-      badgeBg = const Color(0xFFF9EAEA);
-      badgeFg = const Color(0xFFB84A4A);
-      badgeIcon = routineIcon;
+      pillBg = _isDark
+          ? const Color(0xFFE24C5E).withValues(alpha: 0.18)
+          : const Color(0xFFF9EAEA);
+      pillFg =
+          _isDark ? const Color(0xFFFF7585) : const Color(0xFFB84A4A);
+      badgeBg =
+          _isDark ? const Color(0xFF2D191C) : const Color(0xFFFDECEC);
+      badgeBorder = _isDark ? const Color(0xFF52272D) : null;
+      badgeFg =
+          _isDark ? const Color(0xFFF87171) : const Color(0xFFB91C1C);
+      badgeIcon = Icons.close_rounded;
       pillLabel = 'Missed';
-      pillBg = const Color(0xFFF9EAEA);
-      pillFg = const Color(0xFFB84A4A);
     } else if (getDoseActionWindow(item.scheduledFor, now: now) ==
         DoseActionWindow.active) {
-      badgeBg = const Color(0xFF1F2B21);
-      badgeFg = const Color(0xFFFAFBF7);
+      badgeBg =
+          _isDark ? const Color(0xFF2D191C) : const Color(0xFFFDECEC);
+      badgeBorder =
+          _isDark ? const Color(0xFF52272D) : const Color(0xFFF6C8C8);
+      badgeFg =
+          _isDark ? const Color(0xFFF87171) : const Color(0xFFB91C1C);
       badgeIcon = routineIcon;
       pillLabel = 'Due';
-      pillBg = const Color(0xFF1F2B21);
-      pillFg = const Color(0xFFFAFBF7);
+      pillBg =
+          _isDark ? const Color(0xFF331B1E) : const Color(0xFFFDECEC);
+      pillBorder =
+          _isDark ? const Color(0xFF5A2A31) : const Color(0xFFF6C8C8);
+      pillFg =
+          _isDark ? const Color(0xFFF87171) : const Color(0xFFB91C1C);
     } else {
-      badgeBg = const Color(0xFFF4F5EA);
-      badgeFg = const Color(0xFF4D6B4B);
+      badgeBg =
+          _isDark ? const Color(0xFF1D1F26) : const Color(0xFFF4F3EE);
+      badgeFg =
+          _isDark ? const Color(0xFF9A9CA8) : const Color(0xFF6E717A);
       badgeIcon = routineIcon;
       pillLabel = 'Upcoming';
-      pillBg = const Color(0xFFECEFD9);
-      pillFg = const Color(0xFF58695A);
+      pillBg =
+          _isDark ? const Color(0xFF22242C) : const Color(0xFFF0EFEA);
+      pillFg =
+          _isDark ? const Color(0xFF9A9CA8) : const Color(0xFF646770);
     }
 
     final qtyLabel = _formatReminderQty(item);
@@ -1359,6 +1886,9 @@ class _HomeDashboardState extends State<HomeDashboard>
               decoration: BoxDecoration(
                 color: badgeBg,
                 borderRadius: BorderRadius.circular(12),
+                border: badgeBorder != null
+                    ? Border.all(color: badgeBorder, width: 1.0)
+                    : null,
               ),
               child: Icon(badgeIcon, size: 19, color: badgeFg),
             ),
@@ -1373,8 +1903,12 @@ class _HomeDashboardState extends State<HomeDashboard>
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: isMutedName
-                          ? const Color(0xFF7D8E7E)
-                          : const Color(0xFF1F2B21),
+                          ? (_isDark
+                              ? const Color(0xFF8E909E)
+                              : const Color(0xFF7D8E7E))
+                          : (_isDark
+                              ? const Color(0xFFFFFFFF)
+                              : const Color(0xFF1F2B21)),
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
                     ),
@@ -1384,8 +1918,10 @@ class _HomeDashboardState extends State<HomeDashboard>
                     rowSubtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Color(0xFF58695A),
+                    style: TextStyle(
+                      color: _isDark
+                          ? const Color(0xFF9A9AA6)
+                          : const Color(0xFF58695A),
                       fontSize: 12.5,
                     ),
                   ),
@@ -1398,6 +1934,9 @@ class _HomeDashboardState extends State<HomeDashboard>
               decoration: BoxDecoration(
                 color: pillBg,
                 borderRadius: BorderRadius.circular(99),
+                border: pillBorder != null
+                    ? Border.all(color: pillBorder, width: 1.0)
+                    : null,
               ),
               child: Text(
                 pillLabel,
@@ -1409,10 +1948,12 @@ class _HomeDashboardState extends State<HomeDashboard>
               ),
             ),
             const SizedBox(width: 2),
-            const Icon(
+            Icon(
               Icons.chevron_right_rounded,
               size: 18,
-              color: Color(0xFF9EB09F),
+              color: _isDark
+                  ? const Color(0xFF8E909E)
+                  : const Color(0xFF9EB09F),
             ),
           ],
         ),
@@ -1429,15 +1970,18 @@ class _HomeDashboardState extends State<HomeDashboard>
         padding: const EdgeInsets.all(2),
         decoration: BoxDecoration(
           shape: BoxShape.circle,
+          color: _isDark ? const Color(0xFF1E1F25) : null,
           border: Border.all(
-            color: _p.accent.withValues(alpha: _p.avatarRingAlpha),
-            width: 1.5,
+            color: _isDark
+                ? const Color(0xFF2E303A)
+                : _p.accent.withValues(alpha: _p.avatarRingAlpha),
+            width: _isDark ? 1.0 : 1.5,
           ),
         ),
         child: Container(
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: _blush,
+            color: _isDark ? const Color(0xFF1E1F25) : _blush,
             image: user?.photoURL != null
                 ? DecorationImage(
                     image: NetworkImage(user!.photoURL!),
@@ -1450,7 +1994,7 @@ class _HomeDashboardState extends State<HomeDashboard>
                   child: Text(
                     _initialsFromName(rawName),
                     style: TextStyle(
-                      color: _coral,
+                      color: _isDark ? const Color(0xFFFFFFFF) : _coral,
                       fontSize: size * 0.34,
                       fontWeight: FontWeight.w800,
                     ),
@@ -1477,19 +2021,34 @@ class _HomeDashboardState extends State<HomeDashboard>
         duration: const Duration(milliseconds: 180),
         width: double.infinity,
         decoration: BoxDecoration(
-          color: _bgWhite,
-          borderRadius:
-              const BorderRadius.vertical(bottom: Radius.circular(28)),
-          border: Border(
-            bottom: BorderSide(color: _border, width: 1),
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: isScrolled ? 0.08 : 0.04),
-              blurRadius: isScrolled ? 20 : 14,
-              offset: Offset(0, isScrolled ? 8 : 5),
-            ),
-          ],
+          color: _isDark ? const Color(0xFF121215) : _bgWhite,
+          borderRadius: _isDark
+              ? BorderRadius.zero
+              : const BorderRadius.vertical(bottom: Radius.circular(28)),
+          border: _isDark
+              ? null
+              : Border(
+                  bottom: BorderSide(color: _border, width: 1),
+                ),
+          boxShadow: _isDark
+              ? (isScrolled
+                  ? [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.35),
+                        blurRadius: 16,
+                        offset: const Offset(0, 4),
+                      ),
+                    ]
+                  : const [])
+              : [
+                  BoxShadow(
+                    color: Colors.black.withValues(
+                      alpha: isScrolled ? 0.08 : 0.04,
+                    ),
+                    blurRadius: isScrolled ? 20 : 14,
+                    offset: Offset(0, isScrolled ? 8 : 5),
+                  ),
+                ],
         ),
       clipBehavior: Clip.antiAlias,
       child: Stack(
@@ -1526,7 +2085,7 @@ class _HomeDashboardState extends State<HomeDashboard>
                       Text(
                         _greetingLeadIn(now),
                         style: TextStyle(
-                          color: _slate,
+                          color: _isDark ? const Color(0xFF9A9AA6) : _slate,
                           fontSize: 13.5,
                           fontWeight: FontWeight.w500,
                           height: 1.2,
@@ -1559,13 +2118,19 @@ class _HomeDashboardState extends State<HomeDashboard>
                         width: 40,
                         height: 40,
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: _isDark
+                              ? const Color(0xFF1E1F25)
+                              : Colors.white,
                           shape: BoxShape.circle,
-                          border: Border.all(color: _border),
+                          border: Border.all(
+                            color: _isDark
+                                ? const Color(0xFF2E303A)
+                                : _border,
+                          ),
                         ),
                         child: Icon(
                           Icons.notifications_none_rounded,
-                          color: _navy,
+                          color: _isDark ? const Color(0xFFFFFFFF) : _navy,
                           size: 20,
                         ),
                       ),
@@ -1580,7 +2145,9 @@ class _HomeDashboardState extends State<HomeDashboard>
                               color: _coral,
                               shape: BoxShape.circle,
                               border: Border.all(
-                                color: Colors.white,
+                                color: _isDark
+                                    ? const Color(0xFF1E1F25)
+                                    : Colors.white,
                                 width: 1.5,
                               ),
                             ),
@@ -1615,13 +2182,15 @@ class _HomeDashboardState extends State<HomeDashboard>
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(
-          color: const Color(0xFFF9EAEA),
+          color: _isDark
+              ? const Color(0xFFE24C5E).withValues(alpha: 0.18)
+              : const Color(0xFFF9EAEA),
           borderRadius: BorderRadius.circular(99),
         ),
         child: Text(
           '$count missed earlier',
-          style: const TextStyle(
-            color: Color(0xFFB84A4A),
+          style: TextStyle(
+            color: _isDark ? const Color(0xFFFF7585) : const Color(0xFFB84A4A),
             fontSize: 11,
             fontWeight: FontWeight.w700,
           ),
@@ -1670,13 +2239,15 @@ class _HomeDashboardState extends State<HomeDashboard>
         eyebrowText = su != null
             ? 'SNOOZED · ${_formatClock12(su.hour, su.minute)}'
             : 'SNOOZED';
-        eyebrowColor = const Color(0xFF9A6316);
+        eyebrowColor =
+            _isDark ? const Color(0xFFF5B951) : const Color(0xFF9A6316);
       } else if (selection.kind == FeaturedDoseKind.dueNow) {
         eyebrowText = 'DUE NOW';
-        eyebrowColor = _p.accentDeep;
+        eyebrowColor =
+            _isDark ? const Color(0xFFF87171) : const Color(0xFFB91C1C);
       } else {
         eyebrowText = 'UP NEXT';
-        eyebrowColor = _slate;
+        eyebrowColor = _isDark ? const Color(0xFF9A9AA6) : _slate;
       }
 
       final bool showMarkTaken = selection.kind == FeaturedDoseKind.dueNow ||
@@ -1696,7 +2267,7 @@ class _HomeDashboardState extends State<HomeDashboard>
                 style: TextStyle(
                   color: eyebrowColor,
                   fontSize: 11,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w700,
                   letterSpacing: 0.8,
                 ),
               ),
@@ -1727,7 +2298,7 @@ class _HomeDashboardState extends State<HomeDashboard>
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              color: _slate,
+              color: _isDark ? const Color(0xFFA0A1AD) : _slate,
               fontSize: 13,
             ),
           ),
@@ -1738,7 +2309,7 @@ class _HomeDashboardState extends State<HomeDashboard>
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: _slate,
+                color: _isDark ? const Color(0xFFA0A1AD) : _slate,
                 fontSize: 12.5,
               ),
             ),
@@ -1754,11 +2325,16 @@ class _HomeDashboardState extends State<HomeDashboard>
                   height: 36,
                   child: ElevatedButton(
                     onPressed: isMulti
-                        ? cardTapAction
+                        ? () => _showQuickLogSheet(
+                              group,
+                              eyebrowText: eyebrowText,
+                            )
                         : (isMarking ? null : () => _markDoseTaken(nextDose)),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: _p.inkPrimary,
-                      foregroundColor: _p.surface,
+                      backgroundColor:
+                          _isDark ? const Color(0xFFF4F5F7) : _p.inkPrimary,
+                      foregroundColor:
+                          _isDark ? const Color(0xFF121215) : _p.surface,
                       elevation: 0,
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       shape: RoundedRectangleBorder(
@@ -1771,14 +2347,17 @@ class _HomeDashboardState extends State<HomeDashboard>
                             height: 14,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: _p.surface,
+                              color: _isDark
+                                  ? const Color(0xFF121215)
+                                  : _p.surface,
                             ),
                           )
                         : Text(
                             isMulti ? 'Log doses →' : 'Mark taken',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 13,
-                              fontWeight: FontWeight.w600,
+                              fontWeight:
+                                  _isDark ? FontWeight.w700 : FontWeight.w600,
                             ),
                           ),
                   ),
@@ -1788,7 +2367,7 @@ class _HomeDashboardState extends State<HomeDashboard>
                   child: Text(
                     'Schedule →',
                     style: TextStyle(
-                      color: _slate,
+                      color: _isDark ? const Color(0xFFB4B6C2) : _slate,
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
                     ),
@@ -1802,7 +2381,7 @@ class _HomeDashboardState extends State<HomeDashboard>
               child: Text(
                 'View schedule →',
                 style: TextStyle(
-                  color: _p.inkPrimary,
+                  color: _isDark ? const Color(0xFF34C77B) : _p.inkPrimary,
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
                 ),
@@ -1857,7 +2436,7 @@ class _HomeDashboardState extends State<HomeDashboard>
             child: Text(
               'View schedule →',
               style: TextStyle(
-                color: _p.inkPrimary,
+                color: _isDark ? const Color(0xFF34C77B) : _p.inkPrimary,
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
               ),
@@ -1913,17 +2492,34 @@ class _HomeDashboardState extends State<HomeDashboard>
       );
     }
 
-    return _TactileCard(
-      onTap: cardTapAction,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(14),
-        decoration: _cardDecoration(radius: 18),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(child: content),
-            const SizedBox(width: 12),
+    final heroRow = Padding(
+      padding: const EdgeInsets.all(14),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(child: content),
+          const SizedBox(width: 12),
+          if (_isDark)
+            Container(
+              width: 68,
+              height: 68,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: const Color(0xFF252730),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: const Color(0xFF32343F),
+                  width: 1,
+                ),
+              ),
+              child: Image.asset(
+                'assets/images/meds_pill.png',
+                fit: BoxFit.contain,
+                errorBuilder: (context, error, stackTrace) =>
+                    Icon(Icons.medication_rounded, color: _coral, size: 32),
+              ),
+            )
+          else
             Image.asset(
               'assets/images/meds_pill.png',
               width: 72,
@@ -1935,8 +2531,16 @@ class _HomeDashboardState extends State<HomeDashboard>
                 child: Icon(Icons.medication_rounded, color: _coral, size: 44),
               ),
             ),
-          ],
-        ),
+        ],
+      ),
+    );
+
+    return _TactileCard(
+      onTap: cardTapAction,
+      child: Container(
+        width: double.infinity,
+        decoration: _heroCardDecoration(radius: 18),
+        child: heroRow,
       ),
     );
   }
@@ -1960,17 +2564,20 @@ class _HomeDashboardState extends State<HomeDashboard>
         ),
         const SizedBox(width: 12),
         Expanded(
-          child: _ToolCard(
-            title: 'Skin Spot Check',
-            subtitle: 'Quick visual check',
-            actionLabel: 'Check →',
-            actionColor: _navy,
-            titleColor: _p.inkPrimary,
-            subtitleColor: _p.inkSecondary,
-            assetPath: 'assets/images/skin_check.png',
-            fallbackIcon: Icons.camera_alt_outlined,
-            decoration: _cardDecoration(radius: 18),
-            onTap: _openSkinCheck,
+          child: KeyedSubtree(
+            key: widget.skinCheckKey,
+            child: _ToolCard(
+              title: 'Skin Spot Check',
+              subtitle: 'Quick visual check',
+              actionLabel: 'Check →',
+              actionColor: _isDark ? const Color(0xFF34C77B) : _navy,
+              titleColor: _p.inkPrimary,
+              subtitleColor: _p.inkSecondary,
+              assetPath: 'assets/images/skin_check.png',
+              fallbackIcon: Icons.camera_alt_outlined,
+              decoration: _cardDecoration(radius: 18),
+              onTap: _openSkinCheck,
+            ),
           ),
         ),
       ],
@@ -2009,18 +2616,42 @@ class _HomeDashboardState extends State<HomeDashboard>
           children: [
             Row(
               children: [
-                Image.asset(
-                  'assets/images/health_chat.png',
-                width: 58,
-                height: 58,
-                fit: BoxFit.contain,
-                errorBuilder: (context, error, stackTrace) => SizedBox(
-                  width: 58,
-                  height: 58,
-                  child: Icon(Icons.chat_bubble_outline_rounded,
-                      color: _coral, size: 36),
-                ),
-              ),
+                if (_isDark)
+                  Container(
+                    width: 56,
+                    height: 56,
+                    padding: const EdgeInsets.all(7),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF252730),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: const Color(0xFF32343F),
+                        width: 1,
+                      ),
+                    ),
+                    child: Image.asset(
+                      'assets/images/health_chat.png',
+                      fit: BoxFit.contain,
+                      errorBuilder: (context, error, stackTrace) => Icon(
+                        Icons.chat_bubble_outline_rounded,
+                        color: _coral,
+                        size: 26,
+                      ),
+                    ),
+                  )
+                else
+                  Image.asset(
+                    'assets/images/health_chat.png',
+                    width: 58,
+                    height: 58,
+                    fit: BoxFit.contain,
+                    errorBuilder: (context, error, stackTrace) => SizedBox(
+                      width: 58,
+                      height: 58,
+                      child: Icon(Icons.chat_bubble_outline_rounded,
+                          color: _coral, size: 36),
+                    ),
+                  ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -2054,13 +2685,19 @@ class _HomeDashboardState extends State<HomeDashboard>
             height: 44,
             padding: const EdgeInsets.symmetric(horizontal: 14),
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: _isDark ? const Color(0xFF25262E) : Colors.white,
               borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: _inputBorder),
+              border: Border.all(
+                color: _isDark ? const Color(0xFF32343F) : _inputBorder,
+              ),
             ),
             child: Row(
               children: [
-                Icon(Icons.search_rounded, color: _p.inkMuted, size: 19),
+                Icon(
+                  Icons.search_rounded,
+                  color: _isDark ? const Color(0xFFFFFFFF) : _p.inkMuted,
+                  size: 19,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -2068,7 +2705,7 @@ class _HomeDashboardState extends State<HomeDashboard>
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: _slate,
+                      color: _isDark ? const Color(0xFF9A9AA6) : _slate,
                       fontSize: 13.5,
                       fontWeight: FontWeight.w500,
                     ),
@@ -2091,15 +2728,21 @@ class _HomeDashboardState extends State<HomeDashboard>
                   );
                 },
                 child: Material(
-                  color: Colors.white,
+                  color: _isDark ? const Color(0xFF25262E) : Colors.white,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(18),
-                    side: BorderSide(color: _inputBorder),
+                    side: BorderSide(
+                      color: _isDark ? const Color(0xFF333540) : _inputBorder,
+                    ),
                   ),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(18),
-                    highlightColor: const Color(0xFFF3F5EC),
-                    splashColor: const Color(0xFFF3F5EC),
+                    highlightColor: _isDark
+                        ? const Color(0xFF32343F)
+                        : const Color(0xFFF3F5EC),
+                    splashColor: _isDark
+                        ? const Color(0xFF32343F)
+                        : const Color(0xFFF3F5EC),
                     onTap: () {
                       HapticFeedback.selectionClick();
                       widget.onOpenChat(
@@ -2115,7 +2758,9 @@ class _HomeDashboardState extends State<HomeDashboard>
                       child: Text(
                         chip.label,
                         style: TextStyle(
-                          color: _p.inkPrimary,
+                          color: _isDark
+                              ? const Color(0xFFEAEBF0)
+                              : _p.inkPrimary,
                           fontSize: 12,
                           fontWeight: FontWeight.w500,
                         ),
@@ -2145,13 +2790,17 @@ class _HomeDashboardState extends State<HomeDashboard>
               width: 38,
               height: 38,
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: _isDark
+                    ? const Color(0xFF252730)
+                    : Colors.white,
                 shape: BoxShape.circle,
-                border: Border.all(color: _border),
+                border: Border.all(
+                  color: _isDark ? Colors.transparent : _border,
+                ),
               ),
               child: Icon(
                 Icons.favorite_border_rounded,
-                color: _p.accentDeep,
+                color: _isDark ? const Color(0xFF34C77B) : _p.accentDeep,
                 size: 20,
               ),
             ),
@@ -2183,7 +2832,7 @@ class _HomeDashboardState extends State<HomeDashboard>
             ),
             Icon(
               Icons.chevron_right_rounded,
-              color: _p.inkMuted,
+              color: _isDark ? const Color(0xFF8E909E) : _p.inkMuted,
               size: 22,
             ),
           ],
@@ -2200,14 +2849,28 @@ class _HomeDashboardState extends State<HomeDashboard>
         widget.displayNameOverride ?? user?.displayName ?? 'Friend';
     final topInset = MediaQuery.paddingOf(context).top;
 
+    final overlayStyle = _isDark
+        ? const SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: Brightness.light,
+            statusBarBrightness: Brightness.dark,
+            systemNavigationBarColor: Color(0xFF16171C),
+            systemNavigationBarIconBrightness: Brightness.light,
+            systemNavigationBarDividerColor: Colors.transparent,
+            systemNavigationBarContrastEnforced: false,
+          )
+        : const SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: Brightness.dark,
+            statusBarBrightness: Brightness.light,
+            systemNavigationBarColor: Color(0xFFFAF9F4),
+            systemNavigationBarIconBrightness: Brightness.dark,
+            systemNavigationBarDividerColor: Colors.transparent,
+            systemNavigationBarContrastEnforced: false,
+          );
+
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
-        systemNavigationBarColor: Color(0xFFE5E8CE),
-        systemNavigationBarIconBrightness: Brightness.dark,
-      ),
+      value: overlayStyle,
       child: Container(
         color: _bgCanvas,
         child: Column(
@@ -2227,13 +2890,29 @@ class _HomeDashboardState extends State<HomeDashboard>
                   ),
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
                   children: [
-                    _staggerBlock(0, RepaintBoundary(child: _buildUpNextCard())),
+                    _staggerBlock(
+                      0,
+                      RepaintBoundary(
+                        child: KeyedSubtree(
+                          key: widget.dailyScheduleKey,
+                          child: _buildUpNextCard(),
+                        ),
+                      ),
+                    ),
                     const SizedBox(height: 12),
                     _staggerBlock(1, RepaintBoundary(child: _buildCoreToolCards())),
                     const SizedBox(height: 12),
                     _staggerBlock(2, RepaintBoundary(child: _buildChatCard())),
                     const SizedBox(height: 12),
-                    _staggerBlock(3, RepaintBoundary(child: _buildHealthProfileStrip())),
+                    _staggerBlock(
+                      3,
+                      RepaintBoundary(
+                        child: KeyedSubtree(
+                          key: widget.healthProfileKey,
+                          child: _buildHealthProfileStrip(),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -2321,17 +3000,42 @@ class _ToolCard extends StatelessWidget {
                   right: -4,
                   bottom: -6,
                   child: IgnorePointer(
-                    child: Image.asset(
-                      assetPath,
-                      width: 76,
-                      height: 76,
-                      fit: BoxFit.contain,
-                      errorBuilder: (context, error, stackTrace) => Icon(
-                        fallbackIcon,
-                        color: actionColor,
-                        size: 44,
-                      ),
-                    ),
+                    child: Theme.of(context).brightness == Brightness.dark
+                        ? Container(
+                            width: 62,
+                            height: 62,
+                            margin: const EdgeInsets.only(right: 4, bottom: 6),
+                            padding: const EdgeInsets.all(7),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF252730),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: const Color(0xFF32343F),
+                                width: 1,
+                              ),
+                            ),
+                            child: Image.asset(
+                              assetPath,
+                              fit: BoxFit.contain,
+                              errorBuilder: (context, error, stackTrace) =>
+                                  Icon(
+                                fallbackIcon,
+                                color: actionColor,
+                                size: 30,
+                              ),
+                            ),
+                          )
+                        : Image.asset(
+                            assetPath,
+                            width: 76,
+                            height: 76,
+                            fit: BoxFit.contain,
+                            errorBuilder: (context, error, stackTrace) => Icon(
+                              fallbackIcon,
+                              color: actionColor,
+                              size: 44,
+                            ),
+                          ),
                   ),
                 ),
               ],
@@ -2392,59 +3096,87 @@ class _KeepAliveTabState extends State<_KeepAliveTab>
   }
 }
 
-/// GPU-accelerated bottom dock whose active pill tracks [pageController.page]
-/// in real time under the user's finger (zero setState per frame).
-class _SlidingBottomDock extends StatelessWidget {
-  final PageController pageController;
+/// Clean, edge-to-edge docked bottom navigation bar with subtle top hairline
+/// and crisp indicator mark.
+class _DockedBottomBar extends StatelessWidget {
   final int selectedIndex;
   final int pendingDosesCount;
+  final bool isDark;
   final ValueChanged<int> onTabSelected;
   final Widget Function(bool active) avatarBuilder;
 
-  const _SlidingBottomDock({
-    required this.pageController,
+  const _DockedBottomBar({
     required this.selectedIndex,
     required this.pendingDosesCount,
+    this.isDark = false,
     required this.onTabSelected,
     required this.avatarBuilder,
   });
 
-  Widget _buildSlot({
+  Widget _buildTab({
     required int index,
-    required String semanticLabel,
-    required String pillLabel,
+    required String label,
     required Widget iconWidget,
+    required Color activeColor,
+    required Color inactiveColor,
+    required Color indicatorColor,
   }) {
     final active = selectedIndex == index;
+    final textColor = active ? activeColor : inactiveColor;
     return Expanded(
       child: Semantics(
         button: true,
         selected: active,
-        label: semanticLabel,
+        label: label,
         child: Tooltip(
-          message: semanticLabel,
+          message: label,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () => onTabSelected(index),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+            child: Stack(
+              alignment: Alignment.center,
               children: [
-                iconWidget,
-                if (active) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    pillLabel,
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.fade,
-                    style: const TextStyle(
-                      color: Color(0xFF1F2B21),
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
-                      height: 1.0,
+                Positioned(
+                  top: 0,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 160),
+                    opacity: active ? 1.0 : 0.0,
+                    child: Container(
+                      width: 18,
+                      height: 2.5,
+                      decoration: BoxDecoration(
+                        color: indicatorColor,
+                        borderRadius: const BorderRadius.vertical(
+                          bottom: Radius.circular(99),
+                        ),
+                      ),
                     ),
                   ),
-                ],
+                ),
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const SizedBox(height: 2),
+                    SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: Center(child: iconWidget),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.fade,
+                      style: TextStyle(
+                        color: textColor,
+                        fontSize: 11,
+                        fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                        height: 1.0,
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -2455,153 +3187,112 @@ class _SlidingBottomDock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final barBg = isDark ? const Color(0xFF16171C) : const Color(0xFFFAF9F4);
+    final topBorder =
+        isDark ? const Color(0xFF272933) : const Color(0xFFE5E3D8);
+    final activeColor =
+        isDark ? const Color(0xFFFFFFFF) : const Color(0xFF1B2B21);
+    final inactiveColor =
+        isDark ? const Color(0xFF727482) : const Color(0xFF8A8D84);
+    final indicatorColor =
+        isDark ? const Color(0xFF2EB872) : const Color(0xFF2F6B48);
+
     return Container(
-      height: 62,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
       decoration: BoxDecoration(
-        color: const Color(0xFF1F2B21),
-        borderRadius: BorderRadius.circular(32),
-        border: Border.all(
-          color: Colors.white.withValues(alpha: 0.08),
-          width: 1,
+        color: barBg,
+        border: Border(
+          top: BorderSide(color: topBorder, width: 0.5),
         ),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF1F2B21).withValues(alpha: 0.22),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
-          ),
-        ],
       ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final slotWidth = constraints.maxWidth / 4;
-          return Stack(
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 60,
+          child: Row(
             children: [
-              // Layer 1: GPU-only finger-tracking #E5E8CE pill
-              RepaintBoundary(
-                child: AnimatedBuilder(
-                  animation: pageController,
-                  builder: (context, child) {
-                    final double page = pageController.hasClients
-                        ? (pageController.page ?? selectedIndex.toDouble())
-                        : selectedIndex.toDouble();
-                    final double clampedPage = page.clamp(0.0, 3.0);
-                    return Transform.translate(
-                      offset: Offset(clampedPage * slotWidth, 0),
-                      child: child,
-                    );
-                  },
-                  child: SizedBox(
-                    width: slotWidth,
-                    height: double.infinity,
-                    child: const DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Color(0xFFE5E8CE),
-                        borderRadius: BorderRadius.all(Radius.circular(24)),
-                      ),
-                    ),
-                  ),
+              _buildTab(
+                index: 0,
+                label: 'Home',
+                activeColor: activeColor,
+                inactiveColor: inactiveColor,
+                indicatorColor: indicatorColor,
+                iconWidget: Icon(
+                  selectedIndex == 0
+                      ? Icons.home_rounded
+                      : Icons.home_outlined,
+                  size: 22,
+                  color: selectedIndex == 0 ? activeColor : inactiveColor,
                 ),
               ),
-              // Layer 2: Static 4 equal-width tab targets
-              Row(
-                children: [
-                  _buildSlot(
-                    index: 0,
-                    semanticLabel: 'Home',
-                    pillLabel: 'Home',
-                    iconWidget: Icon(
-                      selectedIndex == 0
-                          ? Icons.home_rounded
-                          : Icons.home_outlined,
-                      size: selectedIndex == 0 ? 20 : 22,
-                      color: selectedIndex == 0
-                          ? const Color(0xFF1F2B21)
-                          : const Color(0xFF9EB09F),
+              _buildTab(
+                index: 1,
+                label: 'Meds',
+                activeColor: activeColor,
+                inactiveColor: inactiveColor,
+                indicatorColor: indicatorColor,
+                iconWidget: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Icon(
+                      selectedIndex == 1
+                          ? Icons.medication_rounded
+                          : Icons.medication_outlined,
+                      size: 22,
+                      color: selectedIndex == 1 ? activeColor : inactiveColor,
                     ),
-                  ),
-                  _buildSlot(
-                    index: 1,
-                    semanticLabel: 'Meds',
-                    pillLabel: 'Meds',
-                    iconWidget: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        Icon(
-                          selectedIndex == 1
-                              ? Icons.medication_rounded
-                              : Icons.medication_outlined,
-                          size: selectedIndex == 1 ? 20 : 22,
-                          color: selectedIndex == 1
-                              ? const Color(0xFF1F2B21)
-                              : const Color(0xFF9EB09F),
-                        ),
-                        if (pendingDosesCount > 0)
-                          Positioned(
-                            top: -4,
-                            right: -6,
-                            child: Container(
-                              constraints: const BoxConstraints(
-                                minWidth: 14,
-                                minHeight: 14,
-                              ),
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 3),
-                              decoration: BoxDecoration(
-                                color: selectedIndex == 1
-                                    ? const Color(0xFF4D6B4B)
-                                    : const Color(0xFF789575),
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: selectedIndex == 1
-                                      ? const Color(0xFFE5E8CE)
-                                      : const Color(0xFF1F2B21),
-                                  width: 1.4,
-                                ),
-                              ),
-                              alignment: Alignment.center,
-                              child: Text(
-                                pendingDosesCount > 9
-                                    ? '9+'
-                                    : '$pendingDosesCount',
-                                style: const TextStyle(
-                                  color: Color(0xFFFAFBF7),
-                                  fontSize: 8.5,
-                                  fontWeight: FontWeight.w800,
-                                  height: 1.0,
-                                ),
-                              ),
+                    if (pendingDosesCount > 0)
+                      Positioned(
+                        top: -5,
+                        right: -9,
+                        child: Container(
+                          height: 15,
+                          constraints: const BoxConstraints(minWidth: 15),
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF2EB872),
+                            borderRadius: BorderRadius.circular(99),
+                            border: Border.all(color: barBg, width: 1.4),
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            pendingDosesCount > 9 ? '9+' : '$pendingDosesCount',
+                            style: const TextStyle(
+                              color: Color(0xFFFFFFFF),
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              height: 1.0,
                             ),
                           ),
-                      ],
-                    ),
-                  ),
-                  _buildSlot(
-                    index: 2,
-                    semanticLabel: 'AI Chat',
-                    pillLabel: 'Chat',
-                    iconWidget: Icon(
-                      selectedIndex == 2
-                          ? Icons.chat_bubble_rounded
-                          : Icons.chat_bubble_outline_rounded,
-                      size: selectedIndex == 2 ? 20 : 22,
-                      color: selectedIndex == 2
-                          ? const Color(0xFF1F2B21)
-                          : const Color(0xFF9EB09F),
-                    ),
-                  ),
-                  _buildSlot(
-                    index: 3,
-                    semanticLabel: 'Profile',
-                    pillLabel: 'Profile',
-                    iconWidget: avatarBuilder(selectedIndex == 3),
-                  ),
-                ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              _buildTab(
+                index: 2,
+                label: 'Chat',
+                activeColor: activeColor,
+                inactiveColor: inactiveColor,
+                indicatorColor: indicatorColor,
+                iconWidget: Icon(
+                  selectedIndex == 2
+                      ? Icons.chat_bubble_rounded
+                      : Icons.chat_bubble_outline_rounded,
+                  size: 22,
+                  color: selectedIndex == 2 ? activeColor : inactiveColor,
+                ),
+              ),
+              _buildTab(
+                index: 3,
+                label: 'Profile',
+                activeColor: activeColor,
+                inactiveColor: inactiveColor,
+                indicatorColor: indicatorColor,
+                iconWidget: avatarBuilder(selectedIndex == 3),
               ),
             ],
-          );
-        },
+          ),
+        ),
       ),
     );
   }

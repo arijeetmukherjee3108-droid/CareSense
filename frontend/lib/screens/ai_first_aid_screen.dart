@@ -5,8 +5,9 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:frontend/core/api_constants.dart';
-import 'package:frontend/widgets/care_sense_toast.dart';
 import 'package:frontend/core/home_palette.dart';
+import 'package:frontend/widgets/care_sense_toast.dart';
+import 'package:frontend/core/user_storage.dart';
 import 'package:frontend/services/notification_service.dart';
 import 'package:frontend/services/sync_service.dart';
 import 'package:http/http.dart' as http;
@@ -42,6 +43,8 @@ class AIFirstAidScreen extends StatefulWidget {
   final int requestToken;
   final int refreshToken;
   final http.Client? httpClient;
+  final GlobalKey? filterBarKey;
+  final GlobalKey? chatInputKey;
 
   const AIFirstAidScreen({
     super.key,
@@ -52,6 +55,8 @@ class AIFirstAidScreen extends StatefulWidget {
     this.requestToken = 0,
     this.refreshToken = 0,
     this.httpClient,
+    this.filterBarKey,
+    this.chatInputKey,
   });
 
   @override
@@ -101,16 +106,6 @@ List<String> buildDefaultChatSuggestions(List<dynamic> savedMeds) {
 
 class _AIFirstAidScreenState extends State<AIFirstAidScreen>
     with AutomaticKeepAliveClientMixin {
-  static const HomePalette _p = HomePalette.active;
-  static const Color _sageTint = Color(0xFFECEFD9);
-  static const Color _forestSage = Color(0xFF4D6B4B);
-  static const Color _deepCharcoal = Color(0xFF1F2B21);
-  static const Color _oliveSlate = Color(0xFF58695A);
-  static const Color _mutedSage = Color(0xFF7D8E7E);
-  static const Color _disabledIcon = Color(0xFF9EB09F);
-  static const Color _border = Color(0xFFD4DAC2);
-  static const Color _surface = Color(0xFFFAFBF7);
-
   final TextEditingController _controller = TextEditingController();
   final FocusNode _inputFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
@@ -140,10 +135,17 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
         ? Map<String, dynamic>.from(widget.screeningContext!)
         : null;
     _includeMeds = widget.attachMedsByDefault;
+    if (_screeningContext != null &&
+        _screeningContext!.isNotEmpty &&
+        _includeMeds &&
+        _selectedCategory == 'medication') {
+      _selectedCategory = null;
+    }
     _lastHandledRequestToken = widget.requestToken;
 
     _controller.addListener(_onTextChanged);
     _inputFocusNode.addListener(_onFocusChanged);
+    UserStorage.accountChangedTick.addListener(_onAccountChanged);
 
     _initializeWelcomeMessage();
     _loadActiveMedications().then((_) {
@@ -171,6 +173,12 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
             ? Map<String, dynamic>.from(widget.screeningContext!)
             : null;
         _includeMeds = widget.attachMedsByDefault;
+        if (_screeningContext != null &&
+            _screeningContext!.isNotEmpty &&
+            _includeMeds &&
+            _selectedCategory == 'medication') {
+          _selectedCategory = null;
+        }
       });
 
       final String? prompt = widget.initialPrompt?.trim();
@@ -182,8 +190,21 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
     }
   }
 
+  void _onAccountChanged() {
+    if (!mounted) return;
+    setState(() {
+      _messages.clear();
+      _activeMeds = [];
+      _screeningContext = null;
+      _expandedSourceMessageIds.clear();
+      _initializeWelcomeMessage();
+    });
+    _loadActiveMedications();
+  }
+
   @override
   void dispose() {
+    UserStorage.accountChangedTick.removeListener(_onAccountChanged);
     _controller.removeListener(_onTextChanged);
     _inputFocusNode.removeListener(_onFocusChanged);
     _controller.dispose();
@@ -247,7 +268,12 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
       );
       return;
     }
-    setState(() => _includeMeds = nextSelected);
+    setState(() {
+      _includeMeds = nextSelected;
+      if (nextSelected && _selectedCategory == 'dermatology') {
+        _selectedCategory = null;
+      }
+    });
   }
 
   Future<List<Map<String, dynamic>>> _loadActiveMedications() async {
@@ -256,7 +282,8 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
       try {
         await prefs.reload();
       } catch (_) {}
-      final String medsJson = prefs.getString('saved_medications') ?? '[]';
+      final String medsJson =
+          prefs.getString(UserStorage.key('saved_medications')) ?? '[]';
       final dynamic decoded = jsonDecode(medsJson);
       if (decoded is! List) {
         if (mounted) {
@@ -592,129 +619,218 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
     }
   }
 
-  Widget _buildHeader(BuildContext context) {
-    final topInset = MediaQuery.paddingOf(context).top;
+  String get _currentScopeValue => _selectedCategory ?? 'all';
+
+  String get _currentScopeLabel {
+    switch (_selectedCategory) {
+      case 'dermatology':
+        return 'Dermatology';
+      case 'medication':
+        return 'Medications';
+      default:
+        return 'All topics';
+    }
+  }
+
+  Widget _buildHeader(BuildContext context, bool isDark) {
+    const lightP = HomePalette.sageWellness;
+    final headerBg = isDark ? const Color(0xFF18191F) : lightP.surface;
+    final dividerColor =
+        isDark ? const Color(0xFF2A2D3A) : lightP.border;
+    final bool isFiltered = _selectedCategory != null;
+    final Color pillBg =
+        isDark ? const Color(0xFF22242E) : lightP.accentSoft;
+    final Color pillBorder = isDark
+        ? (isFiltered ? const Color(0xFF265C40) : const Color(0xFF343848))
+        : lightP.border;
+    final Color pillFg =
+        isDark ? const Color(0xFFD4D6E0) : lightP.inkPrimary;
+    final Color dotColor =
+        isDark ? const Color(0xFF4ADE80) : lightP.accentDeep;
+
     return Container(
-      width: double.infinity,
-      padding: EdgeInsets.fromLTRB(20, topInset + 12, 20, 14),
       decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(28)),
-        border: const Border(
-          bottom: BorderSide(color: _border, width: 1),
-        ),
+        color: headerBg,
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(24)),
+        border: Border(bottom: BorderSide(color: dividerColor, width: 1)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 14,
-            offset: const Offset(0, 5),
+            color: isDark
+                ? const Color(0x33000000)
+                : lightP.inkPrimary.withValues(alpha: 0.045),
+            blurRadius: isDark ? 8 : 14,
+            offset: Offset(0, isDark ? 2 : 4),
           ),
         ],
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: const [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 16, 14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Text(
                   'CareSense AI',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: _deepCharcoal,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.4,
+                    color: isDark ? Colors.white : lightP.inkPrimary,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.3,
                   ),
                 ),
-                SizedBox(height: 1),
-                Text(
-                  'Dermatology & medication support',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: _oliveSlate,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
+              ),
+              const SizedBox(width: 10),
+              PopupMenuButton<String>(
+            key: widget.filterBarKey,
+            tooltip: 'Select chat context',
+            position: PopupMenuPosition.under,
+            offset: const Offset(0, 6),
+            elevation: isDark ? 10 : 4,
+            color: isDark ? const Color(0xFF1C1E26) : Colors.white,
+            surfaceTintColor: Colors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(
+                color: isDark
+                    ? const Color(0xFF2E3140)
+                    : const Color(0xFFE2E0D6),
+              ),
             ),
-          ),
-        ],
-      ),
-    );
-  }
+            onSelected: (value) {
+              HapticFeedback.selectionClick();
+              setState(() {
+                _selectedCategory = value == 'all' ? null : value;
+              });
+            },
+            itemBuilder: (menuCtx) {
+              final menuDark =
+                  Theme.of(menuCtx).brightness == Brightness.dark;
+              final titleColor =
+                  menuDark ? const Color(0xFFF2F3F7) : const Color(0xFF14161B);
+              final subColor =
+                  menuDark ? const Color(0xFF8E91A0) : const Color(0xFF6E717C);
+              final checkColor =
+                  menuDark ? const Color(0xFF4ADE80) : const Color(0xFF1F6E43);
 
-  Widget _buildFilterBar() {
-    final bool medsActive = _includeMeds && _activeMeds.isNotEmpty;
-    final String medsLabel = medsActive ? 'My meds: On' : 'My meds: Off';
+              PopupMenuItem<String> buildOption({
+                required String value,
+                required String title,
+                required String subtitle,
+              }) {
+                final selected = _currentScopeValue == value;
+                return PopupMenuItem<String>(
+                  value: value,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: TextStyle(
+                                color: titleColor,
+                                fontSize: 13.5,
+                                fontWeight: selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              subtitle,
+                              style: TextStyle(
+                                color: subColor,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      SizedBox(
+                        width: 16,
+                        child: selected
+                            ? Icon(
+                                Icons.check_rounded,
+                                size: 16,
+                                color: checkColor,
+                              )
+                            : null,
+                      ),
+                    ],
+                  ),
+                );
+              }
 
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      physics: const BouncingScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      child: Row(
-        children: [
-          _CategoryPill(
-            label: 'All',
-            selected: _selectedCategory == null,
-            onTap: () => setState(() => _selectedCategory = null),
-          ),
-          const SizedBox(width: 8),
-          _CategoryPill(
-            label: 'Dermatology',
-            selected: _selectedCategory == 'dermatology',
-            onTap: () => setState(() => _selectedCategory = 'dermatology'),
-          ),
-          const SizedBox(width: 8),
-          _CategoryPill(
-            label: 'Medications',
-            selected: _selectedCategory == 'medication',
-            onTap: () => setState(() => _selectedCategory = 'medication'),
-          ),
-          const SizedBox(width: 8),
-          _SpringyChatTap(
-            pressedScale: 0.95,
-            onTap: _toggleMedsContext,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeOutCubic,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: medsActive ? _forestSage : _surface,
-                borderRadius: BorderRadius.circular(99),
-                border: Border.all(
-                  color: medsActive ? _forestSage : _border,
+              return [
+                buildOption(
+                  value: 'all',
+                  title: 'All topics',
+                  subtitle: 'Skin & medication knowledge',
                 ),
+                buildOption(
+                  value: 'dermatology',
+                  title: 'Dermatology',
+                  subtitle: 'Focus on skin spots & care',
+                ),
+                buildOption(
+                  value: 'medication',
+                  title: 'Medications',
+                  subtitle: 'Focus on dosages & prescriptions',
+                ),
+              ];
+            },
+            child: Container(
+              height: 32,
+              padding: const EdgeInsets.symmetric(horizontal: 11),
+              decoration: BoxDecoration(
+                color: pillBg,
+                borderRadius: BorderRadius.circular(99),
+                border: Border.all(color: pillBorder, width: 1),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Icons.medication_outlined,
-                    size: 15,
-                    color: medsActive ? _surface : _oliveSlate,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    medsLabel,
-                    style: TextStyle(
-                      color: medsActive ? _surface : _oliveSlate,
-                      fontSize: 12.5,
-                      fontWeight:
-                          medsActive ? FontWeight.w700 : FontWeight.w500,
+                  if (isFiltered) ...[
+                    Container(
+                      width: 5,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: dotColor,
+                        shape: BoxShape.circle,
+                      ),
                     ),
+                    const SizedBox(width: 6),
+                  ],
+                  Text(
+                    _currentScopeLabel,
+                    style: TextStyle(
+                      color: pillFg,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    size: 16,
+                    color: pillFg,
                   ),
                 ],
               ),
             ),
           ),
-        ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -767,7 +883,7 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
     return false;
   }
 
-  Widget _buildFollowUpChips() {
+  Widget _buildFollowUpChips(bool isDark) {
     final hasUserMessage = _messages.any((m) => m.sender == 'user');
     final List<String> chips;
     if (_isLoading) {
@@ -782,7 +898,7 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
       chips = const [];
     }
 
-    final bool visible = _showSuggestionsBar && chips.isNotEmpty;
+    final bool visible = _showSuggestionsBar && !_hasText && chips.isNotEmpty;
 
     return IgnorePointer(
       ignoring: !visible,
@@ -801,7 +917,7 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
                     key: ValueKey('followups-${chips.join("|")}'),
                     padding: const EdgeInsets.only(bottom: 8),
                     child: SizedBox(
-                      height: 38,
+                      height: 34,
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         physics: const BouncingScrollPhysics(
@@ -818,34 +934,31 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
                             child: Container(
                               alignment: Alignment.center,
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
+                                horizontal: 13,
                               ),
                               decoration: BoxDecoration(
-                                color: _surface,
+                                color: isDark
+                                    ? const Color(0xFF181920)
+                                    : Colors.white,
                                 borderRadius: BorderRadius.circular(99),
-                                border: Border.all(color: _border),
+                                border: Border.all(
+                                  color: isDark
+                                      ? const Color(0xFF262832)
+                                      : const Color(0xFFE2E0D6),
+                                ),
                               ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    prompt,
-                                    maxLines: 1,
-                                    softWrap: false,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: _deepCharcoal,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  const Icon(
-                                    Icons.north_east_rounded,
-                                    size: 14,
-                                    color: _forestSage,
-                                  ),
-                                ],
+                              child: Text(
+                                prompt,
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: isDark
+                                      ? const Color(0xFFC8CAD6)
+                                      : const Color(0xFF2A2E2C),
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                ),
                               ),
                             ),
                           );
@@ -859,41 +972,63 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
     );
   }
 
-  Widget _buildMessageBubble(_ChatMessage msg) {
+  Widget _buildEditorialBodyText(String text, bool isDark) {
+    final baseStyle = TextStyle(
+      color: isDark ? const Color(0xFFECEEF4) : const Color(0xFF1C201E),
+      fontSize: 15.5,
+      height: 1.55,
+    );
+    final boldStyle = baseStyle.copyWith(
+      color: isDark ? Colors.white : const Color(0xFF121614),
+      fontWeight: FontWeight.w700,
+    );
+    final pattern = RegExp(r'\*\*(.+?)\*\*');
+    if (!pattern.hasMatch(text)) {
+      return Text(text, style: baseStyle);
+    }
+    final spans = <TextSpan>[];
+    int lastEnd = 0;
+    for (final match in pattern.allMatches(text)) {
+      if (match.start > lastEnd) {
+        spans.add(TextSpan(text: text.substring(lastEnd, match.start)));
+      }
+      spans.add(TextSpan(text: match.group(1), style: boldStyle));
+      lastEnd = match.end;
+    }
+    if (lastEnd < text.length) {
+      spans.add(TextSpan(text: text.substring(lastEnd)));
+    }
+    return Text.rich(TextSpan(style: baseStyle, children: spans));
+  }
+
+  Widget _buildMessageBubble(
+    _ChatMessage msg,
+    bool isDark, {
+    required bool showBottomDivider,
+  }) {
     final isUser = msg.sender == 'user';
     final screenWidth = MediaQuery.sizeOf(context).width;
-    final maxBubbleWidth = screenWidth * (isUser ? 0.80 : 0.88);
 
     final Widget bubble;
     if (isUser) {
       bubble = Align(
         alignment: Alignment.centerRight,
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+          constraints: BoxConstraints(maxWidth: screenWidth * 0.78),
           child: Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+            margin: const EdgeInsets.fromLTRB(0, 6, 4, 20),
+            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
             decoration: BoxDecoration(
-              color: _deepCharcoal,
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(20),
-                topRight: Radius.circular(20),
-                bottomLeft: Radius.circular(20),
-                bottomRight: Radius.circular(6),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: _deepCharcoal.withValues(alpha: 0.14),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
-                ),
-              ],
+              color: isDark
+                  ? const Color(0xFF23252F)
+                  : const Color(0xFF18241D),
+              borderRadius: BorderRadius.circular(18),
             ),
             child: Text(
               msg.text,
-              style: const TextStyle(
-                color: _surface,
-                fontSize: 14.5,
+              style: TextStyle(
+                color: isDark ? const Color(0xFFF4F5F8) : Colors.white,
+                fontSize: 15,
                 height: 1.45,
               ),
             ),
@@ -901,118 +1036,98 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
         ),
       );
     } else {
-      bubble = Align(
-        alignment: Alignment.centerLeft,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (msg.isUrgent)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF9EAEA),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: const Color(0xFFB84A4A).withValues(alpha: 0.55),
-                    ),
-                  ),
-                  child: const Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        Icons.warning_amber_rounded,
-                        color: Color(0xFFB84A4A),
-                        size: 18,
-                      ),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Urgent Care Notice: These symptoms may require immediate emergency medical attention. Please seek urgent in-person care or contact emergency services now.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF7A2828),
-                            height: 1.35,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+      bubble = Padding(
+        padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (msg.isUrgent)
               Container(
                 margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: _surface,
-                  borderRadius: const BorderRadius.only(
-                    topLeft: Radius.circular(20),
-                    topRight: Radius.circular(20),
-                    bottomRight: Radius.circular(20),
-                    bottomLeft: Radius.circular(6),
-                  ),
-                  border: Border.all(color: _border),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.04),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
                 ),
-                child: Column(
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? const Color(0xFF2D191C)
+                      : const Color(0xFFFDECEC),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: isDark
+                        ? const Color(0xFF5A2A31)
+                        : const Color(0xFFF6C8C8),
+                  ),
+                ),
+                child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 20,
-                          height: 20,
-                          decoration: const BoxDecoration(
-                            color: _sageTint,
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            Icons.auto_awesome_rounded,
-                            size: 12,
-                            color: _forestSage,
-                          ),
-                        ),
-                        const SizedBox(width: 7),
-                        const Text(
-                          'CareSense AI',
-                          style: TextStyle(
-                            color: _oliveSlate,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      color: isDark
+                          ? const Color(0xFFF87171)
+                          : const Color(0xFFB91C1C),
+                      size: 18,
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      msg.text,
-                      style: const TextStyle(
-                        color: _deepCharcoal,
-                        fontSize: 14.5,
-                        height: 1.5,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Urgent Care Notice: These symptoms may require immediate emergency medical attention. Please seek urgent in-person care or contact emergency services now.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: isDark
+                              ? const Color(0xFFFECACA)
+                              : const Color(0xFF7A2828),
+                          height: 1.35,
+                        ),
                       ),
                     ),
-                    if (msg.sources.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      _buildCollapsibleSources(msg),
-                    ],
                   ],
                 ),
               ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF2EB872),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 7),
+                Text(
+                  'CARESENSE',
+                  style: TextStyle(
+                    color: isDark
+                        ? const Color(0xFF8C8F9E)
+                        : const Color(0xFF6E717C),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.9,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            _buildEditorialBodyText(msg.text, isDark),
+            if (msg.sources.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              _buildCollapsibleSources(msg, isDark),
             ],
-          ),
+            SizedBox(height: showBottomDivider ? 20 : 12),
+            if (showBottomDivider)
+              Divider(
+                height: 1,
+                thickness: 1,
+                color: isDark
+                    ? const Color(0xFF1E2028)
+                    : Colors.black.withValues(alpha: 0.08),
+              ),
+            if (showBottomDivider) const SizedBox(height: 16),
+          ],
         ),
       );
     }
@@ -1023,8 +1138,13 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
     );
   }
 
-  Widget _buildCollapsibleSources(_ChatMessage msg) {
+  Widget _buildCollapsibleSources(_ChatMessage msg, bool isDark) {
     final bool isExpanded = _expandedSourceMessageIds.contains(msg.id);
+    final int count = msg.sources.length;
+    final String label = count == 1 ? '1 source' : '$count sources';
+    final Color mutedColor =
+        isDark ? const Color(0xFF8E91A0) : const Color(0xFF6A6D76);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1045,18 +1165,12 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(
-                  Icons.menu_book_rounded,
-                  size: 13,
-                  color: _mutedSage,
-                ),
-                const SizedBox(width: 5),
                 Text(
-                  'Sources (${msg.sources.length})',
-                  style: const TextStyle(
-                    color: _oliveSlate,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+                  label,
+                  style: TextStyle(
+                    color: mutedColor,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
                 const SizedBox(width: 2),
@@ -1064,10 +1178,10 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
                   turns: isExpanded ? 0.5 : 0.0,
                   duration: const Duration(milliseconds: 200),
                   curve: Curves.easeOutCubic,
-                  child: const Icon(
+                  child: Icon(
                     Icons.keyboard_arrow_down_rounded,
                     size: 16,
-                    color: _mutedSage,
+                    color: mutedColor,
                   ),
                 ),
               ],
@@ -1081,42 +1195,59 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
           child: isExpanded
               ? Padding(
                   padding: const EdgeInsets.only(top: 8),
-                  child: Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: msg.sources.map((src) {
-                      return Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _sageTint,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.menu_book_rounded,
-                              size: 13,
-                              color: _forestSage,
-                            ),
-                            const SizedBox(width: 5),
-                            Flexible(
-                              child: Text(
-                                src['title'] ?? '',
-                                style: const TextStyle(
-                                  color: _deepCharcoal,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                ),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    child: Row(
+                      children: [
+                        for (int i = 0; i < msg.sources.length; i++) ...[
+                          Container(
+                            height: 36,
+                            padding: const EdgeInsets.symmetric(horizontal: 11),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? const Color(0xFF1A1C23)
+                                  : Colors.white,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: isDark
+                                    ? const Color(0xFF2A2C38)
+                                    : const Color(0xFFE4E2D8),
                               ),
                             ),
-                          ],
-                        ),
-                      );
-                    }).toList(),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '${i + 1}',
+                                  style: TextStyle(
+                                    color: mutedColor,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(width: 7),
+                                Text(
+                                  msg.sources[i]['title'] ?? '',
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: isDark
+                                        ? const Color(0xFFD4D6E0)
+                                        : const Color(0xFF1C201E),
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (i < msg.sources.length - 1)
+                            const SizedBox(width: 8),
+                        ],
+                      ],
+                    ),
                   ),
                 )
               : const SizedBox.shrink(),
@@ -1125,149 +1256,199 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
     );
   }
 
-  Widget _buildInputComposer() {
+  Widget _buildInputComposer(bool isDark) {
     final bool canSend = _hasText && !_isLoading;
     final bool medsActive = _includeMeds && _activeMeds.isNotEmpty;
-    final String contextLabel = medsActive ? 'My meds: On' : 'My meds: Off';
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOutCubic,
-      margin: const EdgeInsets.fromLTRB(14, 4, 14, 10),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(
-          color: _isFocused ? _forestSage : _border,
-          width: _isFocused ? 1.5 : 1.0,
-        ),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x141F2B21),
-            blurRadius: 16,
-            offset: Offset(0, 4),
-          ),
-        ],
-      ),
-      child: AnimatedSize(
-        duration: const Duration(milliseconds: 160),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+      child: AnimatedContainer(
+        key: widget.chatInputKey,
+        duration: const Duration(milliseconds: 180),
         curve: Curves.easeOutCubic,
-        alignment: Alignment.bottomCenter,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 16, 6),
-              child: TextField(
-                controller: _controller,
-                focusNode: _inputFocusNode,
-                minLines: 1,
-                maxLines: 5,
-                textInputAction: TextInputAction.send,
-                style: const TextStyle(
-                  color: _deepCharcoal,
-                  fontSize: 15,
-                  height: 1.4,
-                ),
-                decoration: const InputDecoration(
-                  hintText: 'Ask CareSense',
-                  hintStyle: TextStyle(
-                    color: _mutedSage,
-                    fontSize: 15,
-                  ),
-                  filled: false,
-                  fillColor: Colors.transparent,
-                  isCollapsed: false,
-                  isDense: true,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  disabledBorder: InputBorder.none,
-                  contentPadding: EdgeInsets.zero,
-                ),
-                onSubmitted: (_) => _sendMessage(),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 2, 10, 8),
-              child: Row(
-                children: [
-                  _SpringyChatTap(
-                    pressedScale: 0.95,
-                    onTap: _toggleMedsContext,
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOutCubic,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: medsActive
-                            ? _sageTint
-                            : const Color(0xFFF4F5EA),
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.medication_outlined,
-                            size: 14,
-                            color: medsActive ? _forestSage : _mutedSage,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            contextLabel,
-                            style: TextStyle(
-                              color: medsActive ? _deepCharcoal : _mutedSage,
-                              fontSize: 12,
-                              fontWeight: medsActive
-                                  ? FontWeight.w600
-                                  : FontWeight.w500,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  _SpringyChatTap(
-                    pressedScale: 0.92,
-                    mediumHaptic: true,
-                    onTap: canSend ? _sendMessage : null,
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOutCubic,
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: canSend ? _deepCharcoal : _sageTint,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Center(
-                        child: _isLoading
-                            ? const SizedBox(
-                                width: 17,
-                                height: 17,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: _forestSage,
-                                ),
-                              )
-                            : Icon(
-                                Icons.arrow_upward_rounded,
-                                size: 20,
-                                color: canSend ? _surface : _disabledIcon,
-                              ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF1A1B22) : Colors.white,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: isDark
+                ? (_isFocused
+                    ? const Color(0xFF3E4254)
+                    : const Color(0xFF2A2C36))
+                : (_isFocused
+                    ? const Color(0xFFB5BCA0)
+                    : HomePalette.sageWellness.border),
+            width: 1.0,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: isDark
+                  ? const Color(0x28000000)
+                  : const Color(0x0D18241D),
+              blurRadius: isDark ? 14 : 10,
+              offset: Offset(0, isDark ? 4 : 3),
             ),
           ],
+        ),
+        child: AnimatedSize(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.bottomCenter,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                child: TextField(
+                  controller: _controller,
+                  focusNode: _inputFocusNode,
+                  minLines: 1,
+                  maxLines: 5,
+                  textInputAction: TextInputAction.send,
+                  cursorColor: isDark
+                      ? const Color(0xFF2EB872)
+                      : const Color(0xFF18241D),
+                  style: TextStyle(
+                    color: isDark ? Colors.white : const Color(0xFF14161B),
+                    fontSize: 15,
+                    height: 1.4,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: 'Ask CareSense',
+                    hintStyle: TextStyle(
+                      color: isDark
+                          ? const Color(0xFF7E8190)
+                          : const Color(0xFF8A8D96),
+                      fontSize: 15,
+                    ),
+                    filled: false,
+                    fillColor: Colors.transparent,
+                    isCollapsed: false,
+                    isDense: true,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    disabledBorder: InputBorder.none,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                  onSubmitted: (_) => _sendMessage(),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 0, 8, 8),
+                child: Row(
+                  children: [
+                    _SpringyChatTap(
+                      pressedScale: 0.95,
+                      onTap: _toggleMedsContext,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        height: 30,
+                        padding: const EdgeInsets.symmetric(horizontal: 11),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? (medsActive
+                                  ? const Color(0xFF163023)
+                                  : const Color(0xFF23252F))
+                              : (medsActive
+                                  ? HomePalette.sageWellness.accentSoft
+                                  : const Color(0xFFF1F3EA)),
+                          borderRadius: BorderRadius.circular(99),
+                          border: isDark && medsActive
+                              ? Border.all(color: const Color(0xFF24543B))
+                              : null,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: isDark
+                                    ? (medsActive
+                                        ? const Color(0xFF4ADE80)
+                                        : const Color(0xFF6E7180))
+                                    : (medsActive
+                                        ? HomePalette.sageWellness.success
+                                        : HomePalette.sageWellness.inkMuted),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'My meds',
+                              style: TextStyle(
+                                color: isDark
+                                    ? (medsActive
+                                        ? const Color(0xFF4ADE80)
+                                        : const Color(0xFF8E91A0))
+                                    : (medsActive
+                                        ? HomePalette.sageWellness.success
+                                        : HomePalette
+                                            .sageWellness.inkSecondary),
+                                fontSize: 12.5,
+                                fontWeight: medsActive
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    _SpringyChatTap(
+                      pressedScale: 0.92,
+                      mediumHaptic: true,
+                      onTap: canSend ? _sendMessage : null,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? (canSend
+                                  ? const Color(0xFFF2F3F7)
+                                  : const Color(0xFF242630))
+                              : (canSend
+                                  ? const Color(0xFF18241D)
+                                  : const Color(0xFFECEAE2)),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Center(
+                          child: _isLoading
+                              ? SizedBox(
+                                  width: 15,
+                                  height: 15,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: isDark
+                                        ? const Color(0xFF2EB872)
+                                        : const Color(0xFF18241D),
+                                  ),
+                                )
+                              : Icon(
+                                  Icons.arrow_upward_rounded,
+                                  size: 18,
+                                  color: isDark
+                                      ? (canSend
+                                          ? const Color(0xFF121215)
+                                          : const Color(0xFF5A5D6C))
+                                      : (canSend
+                                          ? Colors.white
+                                          : const Color(0xFF9A9CA6)),
+                                ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1276,20 +1457,22 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final canvasColor =
+        isDark ? const Color(0xFF121215) : HomePalette.sageWellness.canvas;
     final totalItemCount = _messages.length + (_isLoading ? 1 : 0);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
+      value: SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
+        statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+        statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
       ),
       child: Scaffold(
-        backgroundColor: _p.canvas,
+        backgroundColor: canvasColor,
         body: Column(
           children: [
-            _buildHeader(context),
-            _buildFilterBar(),
+            _buildHeader(context, isDark),
             Expanded(
               child: NotificationListener<ScrollNotification>(
                 onNotification: _handleChatScrollNotification,
@@ -1304,18 +1487,27 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
                     if (index >= _messages.length) {
                       return const _TypingIndicatorBubble();
                     }
-                    return _buildMessageBubble(_messages[index]);
+                    final msg = _messages[index];
+                    final bool showBottomDivider =
+                        msg.sender != 'user' && index < totalItemCount - 1;
+                    return _buildMessageBubble(
+                      msg,
+                      isDark,
+                      showBottomDivider: showBottomDivider,
+                    );
                   },
                 ),
               ),
             ),
             Container(
-              padding: const EdgeInsets.only(top: 10),
+              padding: const EdgeInsets.only(top: 8),
               decoration: BoxDecoration(
-                color: _p.canvas,
+                color: canvasColor,
                 border: Border(
                   top: BorderSide(
-                    color: _border.withValues(alpha: 0.45),
+                    color: isDark
+                        ? const Color(0xFF1E2028)
+                        : Colors.black.withValues(alpha: 0.08),
                     width: 0.8,
                   ),
                 ),
@@ -1323,33 +1515,42 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _buildFollowUpChips(),
+                  _buildFollowUpChips(isDark),
                   if (_screeningContext != null &&
                       _screeningContext!.isNotEmpty)
                     Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 2,
-                      ),
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: InputChip(
-                          avatar: const Icon(
+                          avatar: Icon(
                             Icons.document_scanner_outlined,
                             size: 16,
-                            color: _forestSage,
+                            color: isDark
+                                ? const Color(0xFF2EB872)
+                                : const Color(0xFF1F6E43),
                           ),
                           label: Text(
                             _formatScreeningChipLabel(_screeningContext!),
-                            style: const TextStyle(
-                              color: _deepCharcoal,
+                            style: TextStyle(
+                              color: isDark
+                                  ? const Color(0xFFE4E6EE)
+                                  : const Color(0xFF1C201E),
                               fontSize: 12.5,
                               fontWeight: FontWeight.w500,
                             ),
                           ),
-                          backgroundColor: _surface,
-                          deleteIconColor: _oliveSlate,
-                          side: const BorderSide(color: _border),
+                          backgroundColor: isDark
+                              ? const Color(0xFF1A1C23)
+                              : Colors.white,
+                          deleteIconColor: isDark
+                              ? const Color(0xFF9A9CA8)
+                              : const Color(0xFF6A6D76),
+                          side: BorderSide(
+                            color: isDark
+                                ? const Color(0xFF2A2C38)
+                                : const Color(0xFFE2E0D6),
+                          ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(99),
                           ),
@@ -1358,90 +1559,23 @@ class _AIFirstAidScreenState extends State<AIFirstAidScreen>
                         ),
                       ),
                     ),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.info_outline_rounded,
-                          size: 13,
-                          color: _mutedSage,
-                        ),
-                        SizedBox(width: 5),
-                        Flexible(
-                          child: Text(
-                            'Informational only — not a medical diagnosis. Consult a doctor.',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: _oliveSlate,
-                              fontSize: 11.5,
-                            ),
-                          ),
-                        ),
-                      ],
+                  _buildInputComposer(isDark),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: Text(
+                      'Informational only — not a medical diagnosis.',
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: isDark
+                            ? const Color(0xFF646776)
+                            : const Color(0xFF8A8D96),
+                        fontSize: 11,
+                      ),
                     ),
                   ),
-                  _buildInputComposer(),
                 ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _CategoryPill extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _CategoryPill({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return _SpringyChatTap(
-      pressedScale: 0.95,
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected ? const Color(0xFF1F2B21) : const Color(0xFFFAFBF7),
-          borderRadius: BorderRadius.circular(99),
-          border: Border.all(
-            color: selected
-                ? const Color(0xFF1F2B21)
-                : const Color(0xFFD4DAC2),
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (selected) ...[
-              const Icon(
-                Icons.check_rounded,
-                size: 14,
-                color: Color(0xFFFAFBF7),
-              ),
-              const SizedBox(width: 5),
-            ],
-            Text(
-              label,
-              style: TextStyle(
-                color: selected
-                    ? const Color(0xFFFAFBF7)
-                    : const Color(0xFF1F2B21),
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
               ),
             ),
           ],
@@ -1555,28 +1689,11 @@ class _TypingIndicatorBubbleState extends State<_TypingIndicatorBubble>
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Align(
       alignment: Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-        decoration: BoxDecoration(
-          color: const Color(0xFFFAFBF7),
-          borderRadius: const BorderRadius.only(
-            topLeft: Radius.circular(20),
-            topRight: Radius.circular(20),
-            bottomRight: Radius.circular(20),
-            bottomLeft: Radius.circular(6),
-          ),
-          border: Border.all(color: const Color(0xFFD4DAC2)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.04),
-              blurRadius: 12,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 8, 4, 16),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1594,12 +1711,12 @@ class _TypingIndicatorBubbleState extends State<_TypingIndicatorBubble>
                       child: Transform.translate(
                         offset: Offset(0, -3.5 * wave),
                         child: Opacity(
-                          opacity: 0.4 + (0.6 * wave),
+                          opacity: 0.35 + (0.65 * wave),
                           child: Container(
                             width: 6,
                             height: 6,
                             decoration: const BoxDecoration(
-                              color: Color(0xFF4D6B4B),
+                              color: Color(0xFF2EB872),
                               shape: BoxShape.circle,
                             ),
                           ),
@@ -1611,10 +1728,12 @@ class _TypingIndicatorBubbleState extends State<_TypingIndicatorBubble>
               },
             ),
             const SizedBox(width: 9),
-            const Text(
+            Text(
               'Thinking...',
               style: TextStyle(
-                color: Color(0xFF58695A),
+                color: isDark
+                    ? const Color(0xFF8C8F9E)
+                    : const Color(0xFF6E717C),
                 fontSize: 13,
                 fontWeight: FontWeight.w500,
               ),

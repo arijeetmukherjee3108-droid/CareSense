@@ -66,48 +66,71 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: _p.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: _p.border),
-        ),
-        title: Text(
-          title,
-          style: TextStyle(color: _p.inkPrimary, fontWeight: FontWeight.w700),
-        ),
-        content: Text(
-          message,
-          style: TextStyle(color: _p.inkSecondary, fontSize: 14, height: 1.35),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(
-              'Cancel',
-              style: TextStyle(
-                color: _p.inkSecondary,
-                fontWeight: FontWeight.w600,
-              ),
+      builder: (dialogContext) {
+        final isDark = Theme.of(dialogContext).brightness == Brightness.dark;
+        return AlertDialog(
+          backgroundColor: isDark ? const Color(0xFF1E2029) : _p.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(
+              color: isDark ? const Color(0xFF2B2E3B) : _p.border,
             ),
           ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _p.danger,
-              foregroundColor: _p.surface,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
-            ),
-            child: Text(
-              confirmLabel,
-              style: const TextStyle(fontWeight: FontWeight.w700),
+          title: Text(
+            title,
+            style: TextStyle(
+              color: isDark ? Colors.white : _p.inkPrimary,
+              fontWeight: FontWeight.w700,
             ),
           ),
-        ],
-      ),
+          content: Text(
+            message,
+            style: TextStyle(
+              color: isDark ? const Color(0xFFA8AAB8) : _p.inkSecondary,
+              fontSize: 14,
+              height: 1.35,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+              ),
+              child: Text(
+                'Cancel',
+                style: TextStyle(
+                  color: isDark ? const Color(0xFF9A9CA8) : _p.inkSecondary,
+                  fontWeight: isDark ? FontWeight.w500 : FontWeight.w600,
+                ),
+              ),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: isDark ? const Color(0xFF331B1E) : _p.danger,
+                foregroundColor:
+                    isDark ? const Color(0xFFF87171) : _p.surface,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 10,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              child: Text(
+                confirmLabel,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        );
+      },
     );
     return confirmed == true;
   }
@@ -144,22 +167,29 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }
   }
 
-  Widget _buildHeader(BuildContext context) {
+  Widget _buildHeader(BuildContext context, bool isDark) {
     final topPadding = MediaQuery.paddingOf(context).top;
     return Container(
       width: double.infinity,
       padding: EdgeInsets.fromLTRB(10, topPadding + 8, 12, 14),
       decoration: BoxDecoration(
-        color: _p.surface,
+        color: isDark ? const Color(0xFF18191F) : _p.surface,
         borderRadius: const BorderRadius.vertical(bottom: Radius.circular(24)),
-        border: Border(bottom: BorderSide(color: _p.border, width: 1)),
-        boxShadow: [
-          BoxShadow(
-            color: _p.inkPrimary.withValues(alpha: 0.045),
-            blurRadius: 14,
-            offset: const Offset(0, 4),
+        border: Border(
+          bottom: BorderSide(
+            color: isDark ? const Color(0xFF262832) : _p.border,
+            width: 1,
           ),
-        ],
+        ),
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: _p.inkPrimary.withValues(alpha: 0.045),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+              ],
       ),
       child: Row(
         children: [
@@ -168,7 +198,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
               HapticFeedback.selectionClick();
               Navigator.maybePop(context);
             },
-            icon: Icon(Icons.arrow_back_rounded, color: _p.inkPrimary),
+            icon: Icon(
+              Icons.arrow_back_rounded,
+              color: isDark ? Colors.white : _p.inkPrimary,
+            ),
             tooltip: 'Back',
           ),
           const SizedBox(width: 2),
@@ -178,7 +211,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: _p.inkPrimary,
+                color: isDark ? Colors.white : _p.inkPrimary,
                 fontSize: 20,
                 fontWeight: FontWeight.w800,
                 letterSpacing: -0.3,
@@ -187,7 +220,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
           ),
           if (_history.isNotEmpty)
             IconButton(
-              icon: Icon(Icons.delete_outline_rounded, color: _p.danger),
+              icon: Icon(
+                Icons.delete_outline_rounded,
+                color: isDark ? const Color(0xFFF87171) : _p.danger,
+              ),
               tooltip: 'Clear all screenings',
               onPressed: _clearAllWithConfirm,
             ),
@@ -196,28 +232,45 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
   }
 
-  Widget _buildThumbnail(Map<String, dynamic> item) {
+  Widget _buildThumbnail(Map<String, dynamic> item, bool isDark) {
+    final borderColor =
+        isDark ? const Color(0xFF2E3140) : const Color(0xFFE4E2D8);
     final placeholder = Container(
-      width: 64,
-      height: 64,
+      width: 72,
+      height: 72,
       decoration: BoxDecoration(
-        color: _p.accentSoft,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _p.border),
+        color: isDark ? const Color(0xFF252834) : _p.accentSoft,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
       ),
-      child: Icon(Icons.biotech_outlined, size: 26, color: _p.accentDeep),
+      child: Icon(
+        Icons.biotech_outlined,
+        size: 28,
+        color: isDark ? const Color(0xFF34C77B) : _p.accentDeep,
+      ),
     );
 
-    final imagePath = (item['imagePath'] ?? item['image_path'] ?? '').toString().trim();
+    Widget wrapFrame(Widget img) => Container(
+          width: 72,
+          height: 72,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: borderColor),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: img,
+        );
+
+    final imagePath =
+        (item['imagePath'] ?? item['image_path'] ?? '').toString().trim();
     if (imagePath.isNotEmpty) {
       final file = File(imagePath);
       if (file.existsSync()) {
-        return ClipRRect(
-          borderRadius: BorderRadius.circular(14),
-          child: Image.file(
+        return wrapFrame(
+          Image.file(
             file,
-            width: 64,
-            height: 64,
+            width: 72,
+            height: 72,
             fit: BoxFit.cover,
             errorBuilder: (_, _, _) => placeholder,
           ),
@@ -225,17 +278,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
       }
     }
 
-    final heatmapB64 = (item['heatmapBase64'] ?? item['gradcam_image'] ?? '').toString().trim();
+    final heatmapB64 =
+        (item['heatmapBase64'] ?? item['gradcam_image'] ?? '').toString().trim();
     if (heatmapB64.isNotEmpty) {
       try {
         final bytes = base64Decode(heatmapB64);
         if (bytes.isNotEmpty) {
-          return ClipRRect(
-            borderRadius: BorderRadius.circular(14),
-            child: Image.memory(
+          return wrapFrame(
+            Image.memory(
               bytes,
-              width: 64,
-              height: 64,
+              width: 72,
+              height: 72,
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) => placeholder,
             ),
@@ -247,48 +300,57 @@ class _HistoryScreenState extends State<HistoryScreen> {
     return placeholder;
   }
 
-  _RiskBadgeStyle _resolveRiskStyle(String riskTier, double confidence) {
+  _RiskBadgeStyle _resolveRiskStyle(
+    String riskTier,
+    double confidence,
+    bool isDark,
+  ) {
     final lower = riskTier.toLowerCase();
     if (lower.contains('high')) {
-      return const _RiskBadgeStyle(
+      return _RiskBadgeStyle(
         label: 'High Risk',
-        bg: Color(0xFFF9EAEA),
-        fg: Color(0xFFB84A4A),
+        bg: isDark ? const Color(0xFF331B1E) : const Color(0xFFFDECEC),
+        fg: isDark ? const Color(0xFFF87171) : const Color(0xFFB91C1C),
       );
     }
     if (lower.contains('moderate') || confidence < 0.65) {
-      return const _RiskBadgeStyle(
+      return _RiskBadgeStyle(
         label: 'Moderate / Review',
-        bg: Color(0xFFFDF3E1),
-        fg: Color(0xFF9A6316),
+        bg: isDark ? const Color(0xFF332818) : const Color(0xFFFEF3DC),
+        fg: isDark ? const Color(0xFFF5B041) : const Color(0xFFB4690E),
       );
     }
-    return const _RiskBadgeStyle(
-      label: 'Low / Benign',
-      bg: Color(0xFFE6EFE4),
-      fg: Color(0xFF3F7D58),
+    return _RiskBadgeStyle(
+      label: 'Low Risk',
+      bg: isDark ? const Color(0xFF173325) : const Color(0xFFE7F2EC),
+      fg: isDark ? const Color(0xFF4ADE80) : const Color(0xFF1F6E43),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
+      value: SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
+        statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+        statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
       ),
       child: Scaffold(
-        backgroundColor: _p.canvas,
+        backgroundColor: isDark ? const Color(0xFF121215) : _p.canvas,
         body: Column(
           children: [
-            _buildHeader(context),
+            _buildHeader(context, isDark),
             Expanded(
               child: _isLoading
                   ? Center(
-                      child: CircularProgressIndicator(color: _p.accentDeep),
+                      child: CircularProgressIndicator(
+                        color: isDark
+                            ? const Color(0xFF34C77B)
+                            : _p.accentDeep,
+                      ),
                     )
                   : _history.isEmpty
                       ? Center(
@@ -301,21 +363,30 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                   width: 60,
                                   height: 60,
                                   decoration: BoxDecoration(
-                                    color: _p.surface,
+                                    color: isDark
+                                        ? const Color(0xFF1E2029)
+                                        : _p.surface,
                                     shape: BoxShape.circle,
-                                    border: Border.all(color: _p.border),
+                                    border: Border.all(
+                                      color: isDark
+                                          ? const Color(0xFF2B2E3B)
+                                          : _p.border,
+                                    ),
                                   ),
                                   child: Icon(
                                     Icons.history_rounded,
                                     size: 28,
-                                    color: _p.accentDeep,
+                                    color: isDark
+                                        ? const Color(0xFF34C77B)
+                                        : _p.accentDeep,
                                   ),
                                 ),
                                 const SizedBox(height: 14),
                                 Text(
                                   'No past screenings yet',
                                   style: TextStyle(
-                                    color: _p.inkPrimary,
+                                    color:
+                                        isDark ? Colors.white : _p.inkPrimary,
                                     fontSize: 16.5,
                                     fontWeight: FontWeight.w700,
                                   ),
@@ -325,7 +396,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                   'Run your first skin spot check to see saved results here.',
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
-                                    color: _p.inkSecondary,
+                                    color: isDark
+                                        ? const Color(0xFF9A9CA8)
+                                        : _p.inkSecondary,
                                     fontSize: 13.5,
                                   ),
                                 ),
@@ -346,8 +419,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           itemCount: _history.length,
                           itemBuilder: (context, index) {
                             final item = _history[index];
-                            final predKey =
-                                (item['prediction'] ?? '').toString().toLowerCase();
+                            final predKey = (item['prediction'] ?? '')
+                                .toString()
+                                .toLowerCase();
                             final displayName = _classNames[predKey] ??
                                 (item['prediction'] ?? 'Unknown')
                                     .toString()
@@ -358,35 +432,46 @@ class _HistoryScreenState extends State<HistoryScreen> {
                             final risk = _resolveRiskStyle(
                               (item['riskTier'] ?? '').toString(),
                               conf,
+                              isDark,
                             );
 
                             return Container(
                               margin: const EdgeInsets.only(bottom: 12),
                               padding: const EdgeInsets.all(14),
                               decoration: BoxDecoration(
-                                color: _p.surface,
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(color: _p.border),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: _p.inkPrimary.withValues(alpha: 0.035),
-                                    blurRadius: 12,
-                                    offset: const Offset(0, 4),
-                                  ),
-                                ],
+                                color: isDark
+                                    ? const Color(0xFF1E2029)
+                                    : _p.surface,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: isDark
+                                      ? const Color(0xFF2B2E3B)
+                                      : _p.border,
+                                ),
+                                boxShadow: isDark
+                                    ? null
+                                    : [
+                                        BoxShadow(
+                                          color: _p.inkPrimary
+                                              .withValues(alpha: 0.035),
+                                          blurRadius: 12,
+                                          offset: const Offset(0, 4),
+                                        ),
+                                      ],
                               ),
                               child: Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  _buildThumbnail(item),
-                                  const SizedBox(width: 13),
+                                  _buildThumbnail(item, isDark),
+                                  const SizedBox(width: 12),
                                   Expanded(
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Row(
                                           crossAxisAlignment:
-                                              CrossAxisAlignment.start,
+                                              CrossAxisAlignment.center,
                                           children: [
                                             Expanded(
                                               child: Text(
@@ -394,29 +479,39 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                                 maxLines: 2,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
-                                                  color: _p.inkPrimary,
-                                                  fontSize: 15.5,
-                                                  fontWeight: FontWeight.w800,
+                                                  color: isDark
+                                                      ? Colors.white
+                                                      : const Color(0xFF14161B),
+                                                  fontSize: 16,
+                                                  fontWeight: FontWeight.w700,
                                                   height: 1.2,
                                                 ),
                                               ),
                                             ),
-                                            IconButton(
-                                              icon: Icon(
-                                                Icons.delete_outline_rounded,
-                                                size: 19,
-                                                color: _p.inkMuted,
-                                              ),
-                                              padding: EdgeInsets.zero,
-                                              constraints: const BoxConstraints(
-                                                minWidth: 30,
-                                                minHeight: 30,
-                                              ),
-                                              tooltip: 'Delete screening',
-                                              onPressed: () =>
-                                                  _deleteItemWithConfirm(
-                                                index,
-                                                displayName,
+                                            const SizedBox(width: 6),
+                                            Tooltip(
+                                              message: 'Delete screening',
+                                              child: InkWell(
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                onTap: () =>
+                                                    _deleteItemWithConfirm(
+                                                  index,
+                                                  displayName,
+                                                ),
+                                                child: Padding(
+                                                  padding:
+                                                      const EdgeInsets.all(4),
+                                                  child: Icon(
+                                                    Icons
+                                                        .delete_outline_rounded,
+                                                    size: 18,
+                                                    color: isDark
+                                                        ? const Color(
+                                                            0xFF7E8190)
+                                                        : _p.inkMuted,
+                                                  ),
+                                                ),
                                               ),
                                             ),
                                           ],
@@ -427,7 +522,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                           runSpacing: 6,
                                           children: [
                                             Container(
-                                              padding: const EdgeInsets.symmetric(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
                                                 horizontal: 9,
                                                 vertical: 3,
                                               ),
@@ -446,23 +542,29 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                               ),
                                             ),
                                             Container(
-                                              padding: const EdgeInsets.symmetric(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
                                                 horizontal: 9,
                                                 vertical: 3,
                                               ),
                                               decoration: BoxDecoration(
-                                                color: _p.accentSoft,
+                                                color: isDark
+                                                    ? const Color(0xFF252834)
+                                                    : const Color(0xFFF0EFEA),
                                                 borderRadius:
                                                     BorderRadius.circular(99),
                                               ),
                                               child: Text(
                                                 '${(conf * 100).toStringAsFixed(1)}% match',
                                                 style: TextStyle(
-                                                  color: _p.inkPrimary,
+                                                  color: isDark
+                                                      ? const Color(0xFFC8CAD6)
+                                                      : const Color(0xFF4A4D56),
                                                   fontSize: 11.5,
                                                   fontWeight: FontWeight.w600,
                                                   fontFeatures: const [
-                                                    FontFeature.tabularFigures(),
+                                                    FontFeature
+                                                        .tabularFigures(),
                                                   ],
                                                 ),
                                               ),
@@ -473,8 +575,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                         Text(
                                           _formatDate(item['date']?.toString()),
                                           style: TextStyle(
-                                            color: _p.inkMuted,
-                                            fontSize: 12,
+                                            color: isDark
+                                                ? const Color(0xFF8C8F9E)
+                                                : const Color(0xFF6E717A),
+                                            fontSize: 12.5,
                                             fontWeight: FontWeight.w500,
                                           ),
                                         ),

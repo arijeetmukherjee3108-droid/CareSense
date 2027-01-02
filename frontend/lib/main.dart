@@ -25,6 +25,11 @@ void main() async {
   final prefs = await SharedPreferences.getInstance();
   final isDarkMode = prefs.getBool('is_dark_mode') ?? false;
   themeNotifier.value = isDarkMode ? ThemeMode.dark : ThemeMode.light;
+  SystemChrome.setSystemUIOverlayStyle(
+    _systemOverlayStyleForBrightness(
+      isDarkMode ? Brightness.dark : Brightness.light,
+    ),
+  );
   final isLoggedIn = prefs.getBool('is_logged_in') ?? false;
   final isOnboarded = await SyncService.isProfileCompletedLocally();
   SyncService.startAutoSync();
@@ -33,6 +38,29 @@ void main() async {
     SyncService.syncAll();
   }
   runApp(CareSenseApp(isLoggedIn: isLoggedIn, isOnboarded: isOnboarded));
+}
+
+SystemUiOverlayStyle _systemOverlayStyleForBrightness(Brightness brightness) {
+  final isDark = brightness == Brightness.dark;
+  return isDark
+      ? const SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: Brightness.light,
+          statusBarBrightness: Brightness.dark,
+          systemNavigationBarColor: Color(0xFF16171C),
+          systemNavigationBarIconBrightness: Brightness.light,
+          systemNavigationBarDividerColor: Colors.transparent,
+          systemNavigationBarContrastEnforced: false,
+        )
+      : const SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: Brightness.dark,
+          statusBarBrightness: Brightness.light,
+          systemNavigationBarColor: Color(0xFFFAF9F4),
+          systemNavigationBarIconBrightness: Brightness.dark,
+          systemNavigationBarDividerColor: Colors.transparent,
+          systemNavigationBarContrastEnforced: false,
+        );
 }
 
 class CareSenseApp extends StatelessWidget {
@@ -45,13 +73,31 @@ class CareSenseApp extends StatelessWidget {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: themeNotifier,
       builder: (_, ThemeMode currentMode, _) {
-        return MaterialApp(
-          title: 'CareSense',
-          theme: AppTheme.lightTheme,
-          darkTheme: AppTheme.darkTheme,
-          themeMode: currentMode,
-          debugShowCheckedModeBanner: false,
-          home: SplashScreen(isOnboarded: isOnboarded),
+        final isDark = currentMode == ThemeMode.dark;
+        final overlayStyle = _systemOverlayStyleForBrightness(
+          isDark ? Brightness.dark : Brightness.light,
+        );
+        SystemChrome.setSystemUIOverlayStyle(overlayStyle);
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: overlayStyle,
+          child: MaterialApp(
+            title: 'CareSense',
+            theme: AppTheme.lightTheme,
+            darkTheme: AppTheme.darkTheme,
+            themeMode: currentMode,
+            debugShowCheckedModeBanner: false,
+            builder: (context, child) {
+              final resolvedStyle = _systemOverlayStyleForBrightness(
+                Theme.of(context).brightness,
+              );
+              SystemChrome.setSystemUIOverlayStyle(resolvedStyle);
+              return AnnotatedRegion<SystemUiOverlayStyle>(
+                value: resolvedStyle,
+                child: child ?? const SizedBox.shrink(),
+              );
+            },
+            home: SplashScreen(isOnboarded: isOnboarded),
+          ),
         );
       },
     );

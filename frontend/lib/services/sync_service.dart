@@ -5,6 +5,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/widgets.dart';
 import 'package:frontend/core/api_constants.dart';
+import 'package:frontend/core/user_storage.dart';
 import 'package:frontend/services/dose_log_service.dart';
 import 'package:frontend/services/notification_service.dart';
 import 'package:http/http.dart' as http;
@@ -48,6 +49,14 @@ class SyncService {
   static bool _syncPending = false;
   static bool _autoSyncStarted = false;
   static bool _wasOffline = false;
+  static String? _lastAuthorizedUid;
+  static bool _forceNextTokenRefresh = false;
+
+  /// Marks the next authenticated request to call `getIdToken(true)` so a
+  /// stale cached token from a prior account can never be sent.
+  static void forceTokenRefreshForNextRequest() {
+    _forceNextTokenRefresh = true;
+  }
 
   static final _SyncLifecycleObserver _lifecycleObserver =
       _SyncLifecycleObserver();
@@ -134,9 +143,19 @@ class SyncService {
     // 2. Auth state listener: sync whenever a non-null Firebase user becomes active.
     try {
       _authSub = FirebaseAuth.instance.authStateChanges().listen((user) {
-        if (user != null) {
-          syncAll();
+        if (user == null) {
+          _lastAuthorizedUid = null;
+          _forceNextTokenRefresh = true;
+          unawaited(NotificationService().cancelAllReminders());
+          resetInMemoryState();
+          return;
         }
+        if (_lastAuthorizedUid != null && _lastAuthorizedUid != user.uid) {
+          _forceNextTokenRefresh = true;
+          unawaited(NotificationService().cancelAllReminders());
+          resetInMemoryState();
+        }
+        syncAll();
       });
     } catch (e) {
       debugPrint('[AutoSync] Auth listener unavailable: $e');
@@ -231,7 +250,8 @@ class SyncService {
     return out;
   }
 
-  static const String pendingDeletedMedsKey = 'pending_deleted_med_ids';
+  static String get pendingDeletedMedsKey =>
+      UserStorage.key('pending_deleted_med_ids');
 
   /// Pure helper filtering out locally deleted IDs waiting for cloud deletion.
   static List<dynamic> filterDeletedMedicationIds(
@@ -399,7 +419,12 @@ class SyncService {
       }
     }
 
-    final String? token = await user.getIdToken();
+    final bool mustRefresh =
+        _forceNextTokenRefresh || _lastAuthorizedUid != user.uid;
+    _lastAuthorizedUid = user.uid;
+    _forceNextTokenRefresh = false;
+
+    final String? token = await user.getIdToken(mustRefresh);
     if (token == null || token.isEmpty) return null;
 
     http.Response resp = await sendWithToken(token);
@@ -413,27 +438,20 @@ class SyncService {
   }
 
   static String profileCompletedKey(String? uid) =>
-      (uid != null && uid.isNotEmpty) ? 'profile_completed_$uid' : 'is_onboarded';
+      UserStorage.key('profile_completed', uid: uid);
 
   static String profileCacheKey(String? uid) =>
-      (uid != null && uid.isNotEmpty) ? 'user_profile_$uid' : 'user_profile_local';
+      UserStorage.key('profile_cache', uid: uid);
 
-  static String? get currentUidOrNull {
-    try {
-      return FirebaseAuth.instance.currentUser?.uid;
-    } catch (_) {
-      return null;
-    }
-  }
+  static String? get currentUidOrNull => UserStorage.currentUidOrNull;
 
   static Future<bool> isProfileCompletedLocally({String? uid}) async {
     final prefs = await SharedPreferences.getInstance();
     final effectiveUid = uid ?? currentUidOrNull;
-    if (effectiveUid != null && effectiveUid.isNotEmpty) {
-      final perUser = prefs.getBool(profileCompletedKey(effectiveUid));
-      if (perUser != null) return perUser;
-    }
-    return prefs.getBool('is_onboarded') ?? false;
+    final perUser = prefs.getBool(profileCompletedKey(effectiveUid));
+    if (perUser != null) return perUser;
+    return prefs.getBool(UserStorage.key('is_onboarded', uid: effectiveUid)) ??
+        false;
   }
 
   static List<String> _decodeStringList(String? raw) {
@@ -450,7 +468,7 @@ class SyncService {
     return [];
   }
 
-  /// Loads cached profile fields for the active [uid], falling back to legacy keys.
+  /// Loads cached profile fields for the active [uid] (strictly namespaced).
   static Future<Map<String, dynamic>> loadLocalProfile({String? uid}) async {
     final prefs = await SharedPreferences.getInstance();
     final effectiveUid = uid ?? currentUidOrNull;
@@ -465,24 +483,40 @@ class SyncService {
       } catch (_) {}
     }
 
-    final bool completed = effectiveUid != null && effectiveUid.isNotEmpty
-        ? (prefs.getBool(profileCompletedKey(effectiveUid)) ??
-            prefs.getBool('is_onboarded') ??
-            false)
-        : (prefs.getBool('is_onboarded') ?? false);
+    final bool completed = prefs.getBool(profileCompletedKey(effectiveUid)) ??
+        prefs.getBool(UserStorage.key('is_onboarded', uid: effectiveUid)) ??
+        false;
 
     return {
-      'date_of_birth': prefs.getString('user_dob'),
-      'biological_sex': prefs.getString('user_sex'),
-      'blood_group': prefs.getString('user_blood_group'),
-      'phone_number': prefs.getString('user_phone'),
-      'drug_allergies':
-          _decodeStringList(prefs.getString('user_drug_allergies')),
-      'health_conditions':
-          _decodeStringList(prefs.getString('user_health_conditions')),
-      'morning_dose_time': prefs.getString('morning_dose_time') ?? '08:00',
-      'afternoon_dose_time': prefs.getString('afternoon_dose_time') ?? '13:30',
-      'night_dose_time': prefs.getString('night_dose_time') ?? '21:00',
+      'date_of_birth':
+          prefs.getString(UserStorage.key('user_dob', uid: effectiveUid)),
+      'biological_sex':
+          prefs.getString(UserStorage.key('user_sex', uid: effectiveUid)),
+      'blood_group': prefs.getString(
+        UserStorage.key('user_blood_group', uid: effectiveUid),
+      ),
+      'phone_number':
+          prefs.getString(UserStorage.key('user_phone', uid: effectiveUid)),
+      'drug_allergies': _decodeStringList(
+        prefs.getString(UserStorage.key('user_drug_allergies', uid: effectiveUid)),
+      ),
+      'health_conditions': _decodeStringList(
+        prefs.getString(
+          UserStorage.key('user_health_conditions', uid: effectiveUid),
+        ),
+      ),
+      'morning_dose_time': prefs.getString(
+            UserStorage.key('morning_dose_time', uid: effectiveUid),
+          ) ??
+          '08:00',
+      'afternoon_dose_time': prefs.getString(
+            UserStorage.key('afternoon_dose_time', uid: effectiveUid),
+          ) ??
+          '13:30',
+      'night_dose_time': prefs.getString(
+            UserStorage.key('night_dose_time', uid: effectiveUid),
+          ) ??
+          '21:00',
       'profile_completed': completed,
     };
   }
@@ -503,46 +537,60 @@ class SyncService {
     final prefs = await SharedPreferences.getInstance();
     final effectiveUid = uid ?? currentUidOrNull;
 
+    final dobKey = UserStorage.key('user_dob', uid: effectiveUid);
+    final sexKey = UserStorage.key('user_sex', uid: effectiveUid);
+    final bgKey = UserStorage.key('user_blood_group', uid: effectiveUid);
+    final phoneKey = UserStorage.key('user_phone', uid: effectiveUid);
+    final allergyKey = UserStorage.key('user_drug_allergies', uid: effectiveUid);
+    final condKey = UserStorage.key('user_health_conditions', uid: effectiveUid);
+
     if (dateOfBirth != null && dateOfBirth.isNotEmpty) {
-      await prefs.setString('user_dob', dateOfBirth);
+      await prefs.setString(dobKey, dateOfBirth);
     }
     if (biologicalSex != null && biologicalSex.isNotEmpty) {
-      await prefs.setString('user_sex', biologicalSex);
+      await prefs.setString(sexKey, biologicalSex);
     }
     if (bloodGroup != null && bloodGroup.isNotEmpty) {
-      await prefs.setString('user_blood_group', bloodGroup);
+      await prefs.setString(bgKey, bloodGroup);
     }
     if (phoneNumber != null) {
-      await prefs.setString('user_phone', phoneNumber);
+      await prefs.setString(phoneKey, phoneNumber);
     }
     if (drugAllergies != null) {
-      await prefs.setString('user_drug_allergies', jsonEncode(drugAllergies));
+      await prefs.setString(allergyKey, jsonEncode(drugAllergies));
     }
     if (healthConditions != null) {
-      await prefs.setString(
-        'user_health_conditions',
-        jsonEncode(healthConditions),
-      );
+      await prefs.setString(condKey, jsonEncode(healthConditions));
     }
-    await prefs.setString('morning_dose_time', morningDoseTime);
-    await prefs.setString('afternoon_dose_time', afternoonDoseTime);
-    await prefs.setString('night_dose_time', nightDoseTime);
+    await prefs.setString(
+      UserStorage.key('morning_dose_time', uid: effectiveUid),
+      morningDoseTime,
+    );
+    await prefs.setString(
+      UserStorage.key('afternoon_dose_time', uid: effectiveUid),
+      afternoonDoseTime,
+    );
+    await prefs.setString(
+      UserStorage.key('night_dose_time', uid: effectiveUid),
+      nightDoseTime,
+    );
 
-    await prefs.setBool('is_onboarded', profileCompleted);
-    if (effectiveUid != null && effectiveUid.isNotEmpty) {
-      await prefs.setBool(profileCompletedKey(effectiveUid), profileCompleted);
-    }
+    await prefs.setBool(
+      UserStorage.key('is_onboarded', uid: effectiveUid),
+      profileCompleted,
+    );
+    await prefs.setBool(profileCompletedKey(effectiveUid), profileCompleted);
 
     // Also persist a cohesive per-user JSON snapshot for instant offline pre-fill.
     final snapshot = <String, dynamic>{
-      'date_of_birth': dateOfBirth ?? prefs.getString('user_dob'),
-      'biological_sex': biologicalSex ?? prefs.getString('user_sex'),
-      'blood_group': bloodGroup ?? prefs.getString('user_blood_group'),
-      'phone_number': phoneNumber ?? prefs.getString('user_phone'),
+      'date_of_birth': dateOfBirth ?? prefs.getString(dobKey),
+      'biological_sex': biologicalSex ?? prefs.getString(sexKey),
+      'blood_group': bloodGroup ?? prefs.getString(bgKey),
+      'phone_number': phoneNumber ?? prefs.getString(phoneKey),
       'drug_allergies':
-          drugAllergies ?? _decodeStringList(prefs.getString('user_drug_allergies')),
-      'health_conditions': healthConditions ??
-          _decodeStringList(prefs.getString('user_health_conditions')),
+          drugAllergies ?? _decodeStringList(prefs.getString(allergyKey)),
+      'health_conditions':
+          healthConditions ?? _decodeStringList(prefs.getString(condKey)),
       'morning_dose_time': morningDoseTime,
       'afternoon_dose_time': afternoonDoseTime,
       'night_dose_time': nightDoseTime,
@@ -567,10 +615,11 @@ class SyncService {
           final uid = decoded['uid']?.toString() ?? currentUidOrNull;
           final prefs = await SharedPreferences.getInstance();
           if (decoded['profile_completed'] == true) {
-            await prefs.setBool('is_onboarded', true);
-            if (uid != null && uid.isNotEmpty) {
-              await prefs.setBool(profileCompletedKey(uid), true);
-            }
+            await prefs.setBool(
+              UserStorage.key('is_onboarded', uid: uid),
+              true,
+            );
+            await prefs.setBool(profileCompletedKey(uid), true);
           }
           return decoded;
         }
@@ -693,21 +742,37 @@ class SyncService {
     bool hadNetworkFailure = false;
 
     try {
-      // 0. Best-effort user profile sync so signed-in users backfill into Neon automatically.
-      await syncUserProfile();
-
       final prefs = await SharedPreferences.getInstance();
       try {
         await prefs.reload();
       } catch (_) {}
 
-      // 1. Ensure all local medications have valid UUIDs and persist before push.
-      final rawMedsJson = prefs.getString('saved_medications') ?? '[]';
+      final switchedAccount = await UserStorage.activateUser(
+        prefs,
+        uid: user.uid,
+      );
+      if (switchedAccount) {
+        try {
+          await NotificationService().cancelAllReminders();
+        } catch (_) {}
+        _wasOffline = false;
+      }
+
+      // 0. Best-effort user profile sync + pull fresh profile for this account.
+      await syncUserProfile();
+      if (switchedAccount) {
+        await fetchUserProfile();
+      }
+
+      final medsKey = UserStorage.key('saved_medications', uid: user.uid);
+
+      // 1. Ensure all local medications for THIS account have valid UUIDs.
+      final rawMedsJson = prefs.getString(medsKey) ?? '[]';
       final decodedMeds = jsonDecode(rawMedsJson);
       final List<dynamic> localMedsRaw = decodedMeds is List ? decodedMeds : [];
       final localMeds = ensureMedicationUuids(localMedsRaw);
       if (localMeds.length == localMedsRaw.length) {
-        await prefs.setString('saved_medications', jsonEncode(localMeds));
+        await prefs.setString(medsKey, jsonEncode(localMeds));
       }
 
       // 1b. Flush queued offline medication deletions before pulling GET /meds
@@ -823,10 +888,11 @@ class SyncService {
           filterDeletedMedicationIds(cloudMeds, pendingDeletedIds);
       final int previousMedCount = localMeds.length;
       final mergedMeds = mergeMedications(localMeds, filteredCloudMeds);
-      await prefs.setString('saved_medications', jsonEncode(mergedMeds));
+      await prefs.setString(medsKey, jsonEncode(mergedMeds));
 
-      if (mergedMeds.length > previousMedCount) {
+      if (switchedAccount || mergedMeds.length > previousMedCount) {
         try {
+          await NotificationService().cancelAllReminders();
           await NotificationService().scheduleMedicationReminders(mergedMeds);
         } catch (e) {
           debugPrint('[Sync] Alarm reschedule after pull failed: $e');
@@ -950,22 +1016,24 @@ class SyncService {
     }
 
     try {
-      await NotificationService().flutterLocalNotificationsPlugin.cancelAll();
+      await NotificationService().cancelAllReminders();
     } catch (e) {
       debugPrint('[DeleteMyData] Failed to cancel local alarms: $e');
     }
 
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('saved_medications');
-    await prefs.remove(pendingDeletedMedsKey);
-    await prefs.remove(DoseLogService.storageKey);
-    await prefs.remove('screening_history');
-    await prefs.remove('saved_prescriptions');
-    for (final key in prefs.getKeys().toList()) {
-      if (key.startsWith('profile_') || key.startsWith('user_')) {
-        await prefs.remove(key);
-      }
-    }
+    await UserStorage.clearUserData(prefs, uid: user.uid);
+    resetInMemoryState();
+  }
+
+  /// Resets transient in-memory sync status on sign-out / account switch.
+  static void resetInMemoryState() {
+    _wasOffline = false;
+    _syncPending = false;
+    _lastAuthorizedUid = null;
+    _forceNextTokenRefresh = true;
+    statusNotifier.value = SyncState.idle;
+    DoseLogService.changesTick.value++;
     syncCompletedTick.value++;
   }
 }

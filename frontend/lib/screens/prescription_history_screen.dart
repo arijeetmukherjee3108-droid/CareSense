@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:frontend/core/home_palette.dart';
+import 'package:frontend/core/user_storage.dart';
 import 'package:frontend/services/dose_log_service.dart';
 import 'package:frontend/services/notification_service.dart';
 import 'package:frontend/services/sync_service.dart';
@@ -79,7 +80,7 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
 
   Future<void> _loadHistory() async {
     final prefs = await SharedPreferences.getInstance();
-    final existing = prefs.getString('saved_prescriptions');
+    final existing = prefs.getString(UserStorage.key('saved_prescriptions'));
     if (!mounted) return;
     if (existing != null) {
       final List<dynamic> decoded = jsonDecode(existing);
@@ -126,48 +127,60 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
   }) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: _p.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(color: _p.border),
-        ),
-        title: Text(
-          title,
-          style: TextStyle(color: _p.inkPrimary, fontWeight: FontWeight.w700),
-        ),
-        content: Text(
-          message,
-          style: TextStyle(color: _p.inkSecondary, fontSize: 14, height: 1.35),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(
-              'Cancel',
-              style: TextStyle(
-                color: _p.inkSecondary,
-                fontWeight: FontWeight.w600,
-              ),
+      builder: (dialogContext) {
+        final isDark = Theme.of(dialogContext).brightness == Brightness.dark;
+        return AlertDialog(
+          backgroundColor: isDark ? const Color(0xFF1E2029) : _p.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(
+              color: isDark ? const Color(0xFF2B2E3B) : _p.border,
             ),
           ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _p.danger,
-              foregroundColor: _p.surface,
-              elevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
-            ),
-            child: Text(
-              confirmLabel,
-              style: const TextStyle(fontWeight: FontWeight.w700),
+          title: Text(
+            title,
+            style: TextStyle(
+              color: isDark ? const Color(0xFFF4F5F8) : _p.inkPrimary,
+              fontWeight: FontWeight.w700,
             ),
           ),
-        ],
-      ),
+          content: Text(
+            message,
+            style: TextStyle(
+              color: isDark ? const Color(0xFFA8AAB8) : _p.inkSecondary,
+              fontSize: 14,
+              height: 1.35,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(
+                'Cancel',
+                style: TextStyle(
+                  color: isDark ? const Color(0xFFA8AAB8) : _p.inkSecondary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: isDark ? const Color(0xFFC93B44) : _p.danger,
+                foregroundColor: isDark ? Colors.white : _p.surface,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              child: Text(
+                confirmLabel,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        );
+      },
     );
     return confirmed == true;
   }
@@ -193,7 +206,8 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
       await prefs.reload();
     } catch (_) {}
 
-    final rawMedsJson = prefs.getString('saved_medications') ?? '[]';
+    final medsKey = UserStorage.key('saved_medications');
+    final rawMedsJson = prefs.getString(medsKey) ?? '[]';
     List<dynamic> savedMeds = [];
     try {
       final decoded = jsonDecode(rawMedsJson);
@@ -213,7 +227,7 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
       keptMeds.add(raw);
     }
 
-    await prefs.setString('saved_medications', jsonEncode(keptMeds));
+    await prefs.setString(UserStorage.key('saved_medications'), jsonEncode(keptMeds));
 
     final logs = await DoseLogService.getDoseLogs();
     final keptLogs = logs
@@ -248,7 +262,7 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
     if (!ok || !mounted) return;
     final toRemove = List<Map<String, dynamic>>.from(_history);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('saved_prescriptions');
+    await prefs.remove(UserStorage.key('saved_prescriptions'));
     _expandedKeys.clear();
     await _cascadeRemoveAssociatedMeds(toRemove);
     await _loadHistory();
@@ -276,7 +290,10 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
       _expandedKeys.remove(removedKey);
       _history.removeAt(index);
     });
-    await prefs.setString('saved_prescriptions', jsonEncode(_history));
+    await prefs.setString(
+      UserStorage.key('saved_prescriptions'),
+      jsonEncode(_history),
+    );
     await _cascadeRemoveAssociatedMeds([removedRx]);
     if (mounted) {
       showCareSenseToast(context, 'Prescription removed', bottomOffset: 28);
@@ -347,22 +364,29 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
     return null;
   }
 
-  Widget _buildHeader(BuildContext context) {
+  Widget _buildHeader(BuildContext context, bool isDark) {
     final topPadding = MediaQuery.paddingOf(context).top;
     return Container(
       width: double.infinity,
       padding: EdgeInsets.fromLTRB(10, topPadding + 8, 12, 14),
       decoration: BoxDecoration(
-        color: _p.surface,
+        color: isDark ? const Color(0xFF18191F) : _p.surface,
         borderRadius: const BorderRadius.vertical(bottom: Radius.circular(24)),
-        border: Border(bottom: BorderSide(color: _p.border, width: 1)),
-        boxShadow: [
-          BoxShadow(
-            color: _p.inkPrimary.withValues(alpha: 0.045),
-            blurRadius: 14,
-            offset: const Offset(0, 4),
+        border: Border(
+          bottom: BorderSide(
+            color: isDark ? const Color(0xFF262832) : _p.border,
+            width: 1,
           ),
-        ],
+        ),
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: _p.inkPrimary.withValues(alpha: 0.045),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+              ],
       ),
       child: Row(
         children: [
@@ -371,7 +395,10 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
               HapticFeedback.selectionClick();
               Navigator.maybePop(context);
             },
-            icon: Icon(Icons.arrow_back_rounded, color: _p.inkPrimary),
+            icon: Icon(
+              Icons.arrow_back_rounded,
+              color: isDark ? Colors.white : _p.inkPrimary,
+            ),
             tooltip: 'Back',
           ),
           const SizedBox(width: 2),
@@ -381,7 +408,7 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: _p.inkPrimary,
+                color: isDark ? Colors.white : _p.inkPrimary,
                 fontSize: 20,
                 fontWeight: FontWeight.w800,
                 letterSpacing: -0.3,
@@ -390,7 +417,10 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
           ),
           if (_history.isNotEmpty)
             IconButton(
-              icon: Icon(Icons.delete_outline_rounded, color: _p.danger),
+              icon: Icon(
+                Icons.delete_outline_rounded,
+                color: isDark ? const Color(0xFFF87171) : _p.danger,
+              ),
               tooltip: 'Clear all prescriptions',
               onPressed: _clearHistoryWithConfirm,
             ),
@@ -399,20 +429,24 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
     );
   }
 
-  Widget _buildThumbnail(File? imageFile) {
+  Widget _buildThumbnail(File? imageFile, bool isDark) {
     if (imageFile == null) {
       return Container(
         width: 48,
         height: 48,
         decoration: BoxDecoration(
-          color: _p.accentSoft,
+          color: isDark ? const Color(0xFF252834) : _p.accentSoft,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: _p.border.withValues(alpha: 0.7)),
+          border: Border.all(
+            color: isDark
+                ? const Color(0xFF2E3140)
+                : _p.border.withValues(alpha: 0.7),
+          ),
         ),
         child: Icon(
           Icons.receipt_long_rounded,
           size: 22,
-          color: _p.accentDeep,
+          color: isDark ? const Color(0xFF34C77B) : _p.accentDeep,
         ),
       );
     }
@@ -427,34 +461,34 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
               borderRadius: BorderRadius.circular(12),
               child: Image.file(
                 imageFile,
-                width: 56,
-                height: 56,
+                width: 48,
+                height: 48,
                 fit: BoxFit.cover,
                 errorBuilder: (_, _, _) => Container(
-                  width: 56,
-                  height: 56,
-                  color: _p.accentSoft,
+                  width: 48,
+                  height: 48,
+                  color: isDark ? const Color(0xFF252834) : _p.accentSoft,
                   child: Icon(
                     Icons.receipt_long_rounded,
                     size: 22,
-                    color: _p.accentDeep,
+                    color: isDark ? const Color(0xFF34C77B) : _p.accentDeep,
                   ),
                 ),
               ),
             ),
             Positioned(
-              right: 4,
-              bottom: 4,
+              right: 3,
+              bottom: 3,
               child: Container(
-                width: 20,
-                height: 20,
+                width: 18,
+                height: 18,
                 decoration: BoxDecoration(
                   color: _p.inkPrimary.withValues(alpha: 0.76),
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(
                   Icons.zoom_in_rounded,
-                  size: 12,
+                  size: 11,
                   color: Colors.white,
                 ),
               ),
@@ -465,12 +499,12 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
     );
   }
 
-  Widget _buildCollapsedChips(List<Map> meds) {
+  Widget _buildCollapsedChips(List<Map> meds, bool isDark) {
     if (meds.isEmpty) {
       return Text(
         'No medicines extracted',
         style: TextStyle(
-          color: _p.inkMuted,
+          color: isDark ? const Color(0xFF8C8F9E) : _p.inkMuted,
           fontSize: 12.5,
           fontWeight: FontWeight.w500,
         ),
@@ -489,16 +523,20 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
           (med) => Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
-              color: _p.accentSoft,
+              color: isDark ? const Color(0xFF252834) : _p.accentSoft,
               borderRadius: BorderRadius.circular(99),
-              border: Border.all(color: _p.border.withValues(alpha: 0.75)),
+              border: Border.all(
+                color: isDark
+                    ? const Color(0xFF343848)
+                    : _p.border.withValues(alpha: 0.75),
+              ),
             ),
             child: Text(
               _cleanRxText(med['name']) ?? 'Unknown',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: _p.inkPrimary,
+                color: isDark ? const Color(0xFFE4E6EE) : _p.inkPrimary,
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
               ),
@@ -509,14 +547,20 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
-              color: const Color(0xFFF4F5EA),
+              color: isDark
+                  ? const Color(0xFF1A1C24)
+                  : const Color(0xFFF4F5EA),
               borderRadius: BorderRadius.circular(99),
-              border: Border.all(color: _p.border.withValues(alpha: 0.65)),
+              border: Border.all(
+                color: isDark
+                    ? const Color(0xFF2E3140)
+                    : _p.border.withValues(alpha: 0.65),
+              ),
             ),
             child: Text(
               '+$remaining more',
               style: TextStyle(
-                color: _p.inkSecondary,
+                color: isDark ? const Color(0xFF9A9CA8) : _p.inkSecondary,
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
               ),
@@ -526,13 +570,16 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
     );
   }
 
-  Widget _buildExpandedLedger(List<Map> meds, File? imageFile) {
+  Widget _buildExpandedLedger(List<Map> meds, File? imageFile, bool isDark) {
     if (meds.isEmpty) {
       return Padding(
         padding: const EdgeInsets.only(top: 6),
         child: Text(
           'No medicines extracted.',
-          style: TextStyle(color: _p.inkMuted, fontSize: 13),
+          style: TextStyle(
+            color: isDark ? const Color(0xFF8C8F9E) : _p.inkMuted,
+            fontSize: 13,
+          ),
         ),
       );
     }
@@ -543,12 +590,15 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
         Divider(
           height: 1,
           thickness: 1,
-          color: _p.border.withValues(alpha: 0.7),
+          color: isDark
+              ? const Color(0xFF272A36)
+              : _p.border.withValues(alpha: 0.7),
         ),
         for (int i = 0; i < meds.length; i++) ...[
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 10),
             child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Expanded(
@@ -558,9 +608,11 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
                       Text(
                         _cleanRxText(meds[i]['name']) ?? 'Unknown',
                         style: TextStyle(
-                          color: _p.inkPrimary,
+                          color: isDark
+                              ? Colors.white
+                              : const Color(0xFF14161B),
                           fontSize: 14,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                       if (formatPrescriptionDosage(meds[i]) != null) ...[
@@ -568,7 +620,9 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
                         Text(
                           formatPrescriptionDosage(meds[i])!,
                           style: TextStyle(
-                            color: _p.inkSecondary,
+                            color: isDark
+                                ? const Color(0xFF9A9CA8)
+                                : _p.inkSecondary,
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
                           ),
@@ -578,15 +632,16 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
                   ),
                 ),
                 if (formatPrescriptionSchedule(meds[i]) != null) ...[
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 12),
                   Flexible(
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
+                        horizontal: 10,
                         vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: _p.accentSoft,
+                        color:
+                            isDark ? const Color(0xFF252834) : _p.accentSoft,
                         borderRadius: BorderRadius.circular(99),
                       ),
                       child: Text(
@@ -594,7 +649,9 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: _p.accentDeep,
+                          color: isDark
+                              ? const Color(0xFFC8CAD6)
+                              : _p.accentDeep,
                           fontSize: 11.5,
                           fontWeight: FontWeight.w600,
                         ),
@@ -609,11 +666,13 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
             Divider(
               height: 1,
               thickness: 1,
-              color: _p.border.withValues(alpha: 0.5),
+              color: isDark
+                  ? const Color(0xFF272A36)
+                  : _p.border.withValues(alpha: 0.5),
             ),
         ],
-        if (imageFile != null) ...[
-          const SizedBox(height: 4),
+        const SizedBox(height: 4),
+        if (imageFile != null)
           InkWell(
             borderRadius: BorderRadius.circular(8),
             onTap: () => _openImageViewer(imageFile),
@@ -625,7 +684,9 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
                   Icon(
                     Icons.open_in_full_rounded,
                     size: 14,
-                    color: _p.accentDeep,
+                    color: isDark
+                        ? const Color(0xFF34C77B)
+                        : const Color(0xFF1F6E43),
                   ),
                   const SizedBox(width: 6),
                   Flexible(
@@ -634,22 +695,58 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: _p.accentDeep,
+                        color: isDark
+                            ? const Color(0xFF34C77B)
+                            : const Color(0xFF1F6E43),
                         fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
                 ],
               ),
             ),
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.edit_note_rounded,
+                  size: 15,
+                  color: isDark
+                      ? const Color(0xFF7E8190)
+                      : const Color(0xFF848790),
+                ),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    'Added manually · No prescription photo',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: isDark
+                          ? const Color(0xFF7E8190)
+                          : const Color(0xFF848790),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ],
       ],
     );
   }
 
-  Widget _buildPrescriptionCard(Map<String, dynamic> item, int index) {
+  Widget _buildPrescriptionCard(
+    Map<String, dynamic> item,
+    int index,
+    bool isDark,
+  ) {
     final key = _cardKey(item, index);
     final isExpanded = _expandedKeys.contains(key);
     final rawMeds = item['medicines'] is List ? item['medicines'] as List : [];
@@ -665,16 +762,22 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
-        color: _p.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _p.border.withValues(alpha: 0.85)),
-        boxShadow: [
-          BoxShadow(
-            color: _p.inkPrimary.withValues(alpha: 0.035),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        color: isDark ? const Color(0xFF1E2029) : _p.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isDark
+              ? const Color(0xFF2B2E3B)
+              : _p.border.withValues(alpha: 0.85),
+        ),
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: _p.inkPrimary.withValues(alpha: 0.035),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
       ),
       clipBehavior: Clip.antiAlias,
       child: Material(
@@ -698,7 +801,7 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
                 // Compact Header Row
                 Row(
                   children: [
-                    _buildThumbnail(imageFile),
+                    _buildThumbnail(imageFile, isDark),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
@@ -709,9 +812,11 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: _p.inkPrimary,
+                              color: isDark
+                                  ? Colors.white
+                                  : const Color(0xFF14161B),
                               fontSize: 15.5,
-                              fontWeight: FontWeight.w800,
+                              fontWeight: FontWeight.w600,
                               letterSpacing: -0.2,
                             ),
                           ),
@@ -721,7 +826,9 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              color: _p.inkSecondary,
+                              color: isDark
+                                  ? const Color(0xFF8C8F9E)
+                                  : const Color(0xFF6A6D76),
                               fontSize: 12.5,
                               fontWeight: FontWeight.w500,
                             ),
@@ -729,28 +836,36 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
                         ],
                       ),
                     ),
-                    IconButton(
-                      icon: Icon(
-                        Icons.delete_outline_rounded,
-                        color: _p.inkMuted,
-                        size: 20,
+                    Tooltip(
+                      message: 'Delete prescription',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => _deleteItemWithConfirm(index),
+                        child: Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: Icon(
+                            Icons.delete_outline_rounded,
+                            color: isDark
+                                ? const Color(0xFF7E8190)
+                                : _p.inkMuted,
+                            size: 19,
+                          ),
+                        ),
                       ),
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(
-                        minWidth: 32,
-                        minHeight: 32,
-                      ),
-                      tooltip: 'Delete prescription',
-                      onPressed: () => _deleteItemWithConfirm(index),
                     ),
-                    AnimatedRotation(
-                      turns: isExpanded ? 0.5 : 0.0,
-                      duration: const Duration(milliseconds: 200),
-                      curve: Curves.easeOutCubic,
-                      child: Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        color: _p.inkMuted,
-                        size: 22,
+                    Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: AnimatedRotation(
+                        turns: isExpanded ? 0.5 : 0.0,
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeOutCubic,
+                        child: Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          color: isDark
+                              ? const Color(0xFF6E7180)
+                              : _p.inkMuted,
+                          size: 20,
+                        ),
                       ),
                     ),
                   ],
@@ -762,8 +877,8 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
                   crossFadeState: isExpanded
                       ? CrossFadeState.showSecond
                       : CrossFadeState.showFirst,
-                  firstChild: _buildCollapsedChips(meds),
-                  secondChild: _buildExpandedLedger(meds, imageFile),
+                  firstChild: _buildCollapsedChips(meds, isDark),
+                  secondChild: _buildExpandedLedger(meds, imageFile, isDark),
                 ),
               ],
             ),
@@ -775,23 +890,28 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
+      value: SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
+        statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+        statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
       ),
       child: Scaffold(
-        backgroundColor: _p.canvas,
+        backgroundColor: isDark ? const Color(0xFF121215) : _p.canvas,
         body: Column(
           children: [
-            _buildHeader(context),
+            _buildHeader(context, isDark),
             Expanded(
               child: _isLoading
                   ? Center(
-                      child: CircularProgressIndicator(color: _p.accentDeep),
+                      child: CircularProgressIndicator(
+                        color: isDark
+                            ? const Color(0xFF34C77B)
+                            : _p.accentDeep,
+                      ),
                     )
                   : _history.isEmpty
                       ? Center(
@@ -804,21 +924,30 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
                                   width: 60,
                                   height: 60,
                                   decoration: BoxDecoration(
-                                    color: _p.surface,
+                                    color: isDark
+                                        ? const Color(0xFF1E2029)
+                                        : _p.surface,
                                     shape: BoxShape.circle,
-                                    border: Border.all(color: _p.border),
+                                    border: Border.all(
+                                      color: isDark
+                                          ? const Color(0xFF2B2E3B)
+                                          : _p.border,
+                                    ),
                                   ),
                                   child: Icon(
                                     Icons.receipt_long_outlined,
                                     size: 28,
-                                    color: _p.accentDeep,
+                                    color: isDark
+                                        ? const Color(0xFF34C77B)
+                                        : _p.accentDeep,
                                   ),
                                 ),
                                 const SizedBox(height: 14),
                                 Text(
                                   'No prescriptions yet',
                                   style: TextStyle(
-                                    color: _p.inkPrimary,
+                                    color:
+                                        isDark ? Colors.white : _p.inkPrimary,
                                     fontSize: 16.5,
                                     fontWeight: FontWeight.w700,
                                   ),
@@ -828,7 +957,9 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
                                   'Upload a prescription to keep a record of your scans here.',
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
-                                    color: _p.inkSecondary,
+                                    color: isDark
+                                        ? const Color(0xFF9A9CA8)
+                                        : _p.inkSecondary,
                                     fontSize: 13.5,
                                   ),
                                 ),
@@ -848,7 +979,11 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
                           ),
                           itemCount: _history.length,
                           itemBuilder: (context, index) =>
-                              _buildPrescriptionCard(_history[index], index),
+                              _buildPrescriptionCard(
+                            _history[index],
+                            index,
+                            isDark,
+                          ),
                         ),
             ),
           ],

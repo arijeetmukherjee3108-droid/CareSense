@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/core/user_storage.dart';
 import 'package:frontend/screens/profile_edit_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -73,7 +74,7 @@ void main() {
 
     expect(find.text('HomeDestination'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getBool('is_onboarded'), isTrue);
+    expect(prefs.getBool(UserStorage.key('is_onboarded')), isTrue);
   });
 
   testWidgets('Save & Continue persists dose times and navigates to Home', (
@@ -94,12 +95,12 @@ void main() {
 
     expect(find.text('HomeDestination'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getBool('is_onboarded'), isTrue);
-    expect(prefs.getString('user_sex'), 'Female');
-    expect(prefs.getString('user_blood_group'), 'A+');
-    expect(prefs.getString('morning_dose_time'), '08:00');
-    expect(prefs.getString('afternoon_dose_time'), '13:30');
-    expect(prefs.getString('night_dose_time'), '21:00');
+    expect(prefs.getBool(UserStorage.key('is_onboarded')), isTrue);
+    expect(prefs.getString(UserStorage.key('user_sex')), 'Female');
+    expect(prefs.getString(UserStorage.key('user_blood_group')), 'A+');
+    expect(prefs.getString(UserStorage.key('morning_dose_time')), '08:00');
+    expect(prefs.getString(UserStorage.key('afternoon_dose_time')), '13:30');
+    expect(prefs.getString(UserStorage.key('night_dose_time')), '21:00');
   });
 
   testWidgets(
@@ -113,7 +114,7 @@ void main() {
       'phone_number': '9876543210',
       'drug_allergies': ['Penicillin', 'Latex'],
       'health_conditions': ['Migraine'],
-      'morning_dose_time': '07:15',
+      UserStorage.key('morning_dose_time'): '07:15',
       'afternoon_dose_time': '14:00',
       'night_dose_time': '22:30',
       'profile_completed': true,
@@ -166,22 +167,22 @@ void main() {
     expect(find.text('Default dose times'), findsNothing);
     expect(find.text('Save Changes'), findsOneWidget);
 
-    // Saving pops with true and shows bottom-floating swipeable toast
+    // Saving pops with true and shows bottom Medicine Capsule toast
     await tester.tap(find.text('Save Changes'));
     await tester.pumpAndSettle();
 
     expect(poppedResult, isTrue);
     expect(find.text('OpenEdit'), findsOneWidget);
     expect(find.text('Health profile updated'), findsOneWidget);
-    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
     expect(find.byIcon(Icons.close_rounded), findsNothing);
-    // Verify toast floats near the bottom rather than covering headers.
+    // Verify capsule floats near the bottom above the docked bottom nav.
     final toastY = tester.getCenter(find.text('Health profile updated')).dy;
-    final screenHeight = tester.view.physicalSize.height / tester.view.devicePixelRatio;
-    expect(toastY, greaterThan(screenHeight * 0.5));
+    final screenHeight =
+        tester.view.physicalSize.height / tester.view.devicePixelRatio;
+    expect(toastY, greaterThan(screenHeight / 2));
 
-    // Swipe downward to dismiss
-    await tester.drag(find.text('Health profile updated'), const Offset(0, 120));
+    // Swipe sideways to dismiss (vertical swipe is disabled)
+    await tester.drag(find.text('Health profile updated'), const Offset(180, 0));
     await tester.pumpAndSettle();
     expect(find.text('Health profile updated'), findsNothing);
   });
@@ -214,5 +215,46 @@ void main() {
 
     expect(find.text('Ibuprofen'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'New user starts with zero preselected fields and renders cleanly in Light & Dark Mode at 360px',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    for (final mode in [Brightness.light, Brightness.dark]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(brightness: mode),
+          home: ProfileEditScreen(
+            key: ValueKey(mode),
+            isFromLogin: true,
+            isEditMode: false,
+            initialProfile: const {},
+            onSaved: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Step 1: DOB placeholder, no age badge, empty phone, no sex/blood selected
+      expect(find.text('Select date of birth'), findsOneWidget);
+      expect(find.textContaining('yrs'), findsNothing);
+      final phoneField = tester.widget<TextField>(find.byType(TextField));
+      expect(phoneField.controller?.text ?? '', isEmpty);
+      expect(find.text('Enter mobile number'), findsOneWidget);
+      expect(find.byType(AnimatedPositioned), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      // Step 2: zero selected checkmarks and zero "selected" counters
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.check_rounded), findsNothing);
+      expect(find.textContaining('selected'), findsNothing);
+      expect(tester.takeException(), isNull);
+    }
   });
 }

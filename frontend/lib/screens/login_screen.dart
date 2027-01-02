@@ -4,7 +4,11 @@ import 'dart:math' as math;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:frontend/core/user_storage.dart';
+import 'package:frontend/services/notification_service.dart';
 import 'package:frontend/services/sync_service.dart';
+import 'package:frontend/widgets/app_walkthrough_overlay.dart';
+import 'package:frontend/widgets/care_sense_toast.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -132,8 +136,25 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _completePostLogin({String? fullNameOverride}) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('is_logged_in', true);
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+
+    // Always cancel prior local reminders, clear stale in-memory state, and
+    // force a fresh Firebase ID token when signing into any account.
+    try {
+      await NotificationService().cancelAllReminders();
+    } catch (_) {}
+    SyncService.resetInMemoryState();
+    SyncService.forceTokenRefreshForNextRequest();
+
+    if (uid != null && uid.isNotEmpty) {
+      await UserStorage.activateUser(prefs, uid: uid);
+    } else {
+      await prefs.setBool('is_logged_in', true);
+    }
+
     unawaited(SyncService.syncUserProfile(fullNameOverride: fullNameOverride));
+    // Pull fresh profile, medications, and dose logs for the signed-in account.
+    await SyncService.fetchUserProfile();
     unawaited(SyncService.syncAll());
 
     bool isOnboarded = await SyncService.isProfileCompletedLocally();
@@ -195,13 +216,20 @@ class _LoginScreenState extends State<LoginScreen> {
     await showDialog<void>(
       context: context,
       builder: (dialogCtx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: _bgWhite,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-          title: const Text(
+        builder: (ctx, setDialogState) {
+          final isDark = Theme.of(ctx).brightness == Brightness.dark;
+          return AlertDialog(
+          backgroundColor: isDark ? const Color(0xFF1E2029) : _bgWhite,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: isDark
+                ? const BorderSide(color: Color(0xFF2B2E3B))
+                : BorderSide.none,
+          ),
+          title: Text(
             'Reset password',
             style: TextStyle(
-              color: _navy,
+              color: isDark ? Colors.white : _navy,
               fontWeight: FontWeight.w800,
               fontSize: 19,
             ),
@@ -210,16 +238,25 @@ class _LoginScreenState extends State<LoginScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Enter your email address and we\'ll send you a link to reset your password.',
-                style: TextStyle(color: _slate, fontSize: 13.5, height: 1.4),
+                style: TextStyle(
+                  color: isDark ? const Color(0xFF9A9CA8) : _slate,
+                  fontSize: 13.5,
+                  height: 1.4,
+                ),
               ),
               const SizedBox(height: 14),
               TextField(
                 controller: resetController,
                 keyboardType: TextInputType.emailAddress,
-                style: const TextStyle(color: _navy, fontSize: 14.5),
+                cursorColor: isDark ? const Color(0xFF34C77B) : null,
+                style: TextStyle(
+                  color: isDark ? Colors.white : _navy,
+                  fontSize: 14.5,
+                ),
                 decoration: _inputDecoration(
+                  isDark: isDark,
                   label: 'Email address',
                   hint: 'you@example.com',
                   prefixIcon: Icons.mail_outline_rounded,
@@ -229,8 +266,8 @@ class _LoginScreenState extends State<LoginScreen> {
                 const SizedBox(height: 8),
                 Text(
                   dialogError!,
-                  style: const TextStyle(
-                    color: _coralPrimary,
+                  style: TextStyle(
+                    color: isDark ? const Color(0xFFF87171) : _coralPrimary,
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
                   ),
@@ -241,7 +278,12 @@ class _LoginScreenState extends State<LoginScreen> {
           actions: [
             TextButton(
               onPressed: isSending ? null : () => Navigator.pop(dialogCtx),
-              child: const Text('Cancel', style: TextStyle(color: _mutedSlate)),
+              child: Text(
+                'Cancel',
+                style: TextStyle(
+                  color: isDark ? const Color(0xFF9A9CA8) : _mutedSlate,
+                ),
+              ),
             ),
             ElevatedButton(
               onPressed: isSending
@@ -265,12 +307,10 @@ class _LoginScreenState extends State<LoginScreen> {
                             .sendPasswordResetEmail(email: email);
                         if (dialogCtx.mounted) Navigator.pop(dialogCtx);
                         if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                'Password reset link sent to $email.',
-                              ),
-                            ),
+                          CareSenseToast.show(
+                            context,
+                            'Password reset link sent to $email',
+                            bottomOffset: 28,
                           );
                         }
                       } on FirebaseAuthException catch (e) {
@@ -286,7 +326,8 @@ class _LoginScreenState extends State<LoginScreen> {
                       }
                     },
               style: ElevatedButton.styleFrom(
-                backgroundColor: _coralPrimary,
+                backgroundColor:
+                    isDark ? const Color(0xFF1E844E) : _coralPrimary,
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
@@ -304,7 +345,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   : const Text('Send link'),
             ),
           ],
-        ),
+        );
+        },
       ),
     );
     resetController.dispose();
@@ -326,6 +368,9 @@ class _LoginScreenState extends State<LoginScreen> {
         final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
           email: email,
           password: password,
+        );
+        await WalkthroughService.enableForUser(
+          cred.user?.uid ?? await WalkthroughService.currentUserId(),
         );
         if (fullName.isNotEmpty) {
           await cred.user?.updateDisplayName(fullName);
@@ -371,14 +416,26 @@ class _LoginScreenState extends State<LoginScreen> {
         idToken: googleAuth.idToken,
       );
 
-      await FirebaseAuth.instance.signInWithCredential(credential);
+      final cred = await FirebaseAuth.instance.signInWithCredential(credential);
+      if (cred.additionalUserInfo?.isNewUser ?? false) {
+        await WalkthroughService.enableForUser(
+          cred.user?.uid ?? await WalkthroughService.currentUserId(),
+        );
+      }
       await _completePostLogin();
     } catch (e) {
+      debugPrint('Google sign-in failed: $e');
       if (mounted) {
-        final msg = 'Error signing in with Google: $e';
+        final sanitized = sanitizeToastMessage(e.toString());
+        final msg = sanitized == e.toString()
+            ? 'Could not sign in with Google. Please try again.'
+            : sanitized;
         setState(() => _authError = msg);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(msg)),
+        CareSenseToast.show(
+          context,
+          msg,
+          isError: true,
+          bottomOffset: 28,
         );
       }
     } finally {
@@ -387,55 +444,76 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   InputDecoration _inputDecoration({
+    required bool isDark,
     required String label,
     required String hint,
     required IconData prefixIcon,
     Widget? suffixIcon,
   }) {
+    final errorBorderColor =
+        isDark ? const Color(0xFFF87171) : const Color(0xFFB84A4A);
     return InputDecoration(
       labelText: label,
       hintText: hint,
-      labelStyle: const TextStyle(color: _slate, fontSize: 13.5),
-      hintStyle: TextStyle(
-        color: _mutedSlate.withValues(alpha: 0.7),
+      labelStyle: TextStyle(
+        color: isDark ? const Color(0xFF9A9CA8) : _slate,
         fontSize: 13.5,
       ),
-      prefixIcon: Icon(prefixIcon, color: _mutedSlate, size: 20),
+      hintStyle: TextStyle(
+        color: isDark
+            ? const Color(0xFF7E8190)
+            : _mutedSlate.withValues(alpha: 0.7),
+        fontSize: 13.5,
+      ),
+      errorStyle: isDark ? const TextStyle(color: Color(0xFFF87171)) : null,
+      prefixIcon: Icon(
+        prefixIcon,
+        color: isDark ? const Color(0xFF7E8190) : _mutedSlate,
+        size: 20,
+      ),
       suffixIcon: suffixIcon,
       filled: true,
-      fillColor: _bgWhite,
+      fillColor: isDark ? const Color(0xFF131419) : _bgWhite,
       isDense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: _border),
+        borderSide: BorderSide(
+          color: isDark ? const Color(0xFF2B2E3B) : _border,
+        ),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: _border),
+        borderSide: BorderSide(
+          color: isDark ? const Color(0xFF2B2E3B) : _border,
+        ),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: _coralPrimary, width: 1.6),
+        borderSide: BorderSide(
+          color: isDark ? const Color(0xFF3E4254) : _coralPrimary,
+          width: 1.6,
+        ),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFB84A4A)),
+        borderSide: BorderSide(color: errorBorderColor),
       ),
       focusedErrorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFB84A4A), width: 1.6),
+        borderSide: BorderSide(color: errorBorderColor, width: 1.6),
       ),
     );
   }
 
-  Widget _buildGlidingSwitcher() {
+  Widget _buildGlidingSwitcher(bool isDark) {
     return Container(
       height: 46,
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: _trackBg,
+        color: isDark ? const Color(0xFF1E2029) : _trackBg,
         borderRadius: BorderRadius.circular(14),
+        border: isDark ? Border.all(color: const Color(0xFF2B2E3B)) : null,
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -453,15 +531,17 @@ class _LoginScreenState extends State<LoginScreen> {
                   width: pillWidth,
                   height: double.infinity,
                   decoration: BoxDecoration(
-                    color: _bgWhite,
+                    color: isDark ? const Color(0xFF252834) : _bgWhite,
                     borderRadius: BorderRadius.circular(10),
-                    boxShadow: [
-                      BoxShadow(
-                        color: _navy.withValues(alpha: 0.08),
-                        blurRadius: 8,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
+                    boxShadow: isDark
+                        ? null
+                        : [
+                            BoxShadow(
+                              color: _navy.withValues(alpha: 0.08),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
                   ),
                 ),
               ),
@@ -479,7 +559,11 @@ class _LoginScreenState extends State<LoginScreen> {
                             fontWeight: !_isSignUp
                                 ? FontWeight.w700
                                 : FontWeight.w500,
-                            color: !_isSignUp ? _coralPrimary : _mutedSlate,
+                            color: !_isSignUp
+                                ? (isDark ? Colors.white : _coralPrimary)
+                                : (isDark
+                                    ? const Color(0xFF9A9CA8)
+                                    : _mutedSlate),
                           ),
                           child: const Text('Log in'),
                         ),
@@ -498,7 +582,11 @@ class _LoginScreenState extends State<LoginScreen> {
                             fontWeight: _isSignUp
                                 ? FontWeight.w700
                                 : FontWeight.w500,
-                            color: _isSignUp ? _coralPrimary : _mutedSlate,
+                            color: _isSignUp
+                                ? (isDark ? Colors.white : _coralPrimary)
+                                : (isDark
+                                    ? const Color(0xFF9A9CA8)
+                                    : _mutedSlate),
                           ),
                           child: const Text('Sign up'),
                         ),
@@ -516,16 +604,17 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
     final bool isBusy = _isEmailLoading || _isGoogleLoading;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
+      value: SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
+        statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+        statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
       ),
       child: Scaffold(
-        backgroundColor: _bgWhite,
+        backgroundColor: isDark ? const Color(0xFF121215) : _bgWhite,
         resizeToAvoidBottomInset: true,
         body: SafeArea(
           child: SingleChildScrollView(
@@ -536,11 +625,13 @@ class _LoginScreenState extends State<LoginScreen> {
                 // Top Half: Auto-sliding visual feature carousel
                 Container(
                   height: 344,
-                  decoration: const BoxDecoration(
+                  decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [_blushSoft, _bgWhite],
+                      colors: isDark
+                          ? const [Color(0xFF18191F), Color(0xFF121215)]
+                          : const [_blushSoft, _bgWhite],
                     ),
                   ),
                   child: Column(
@@ -548,15 +639,21 @@ class _LoginScreenState extends State<LoginScreen> {
                       const SizedBox(height: 12),
                       Center(
                         child: Text.rich(
-                          const TextSpan(
+                          TextSpan(
                             children: [
                               TextSpan(
                                 text: 'Care',
-                                style: TextStyle(color: _navy),
+                                style: TextStyle(
+                                  color: isDark ? Colors.white : _navy,
+                                ),
                               ),
                               TextSpan(
                                 text: 'Sense',
-                                style: TextStyle(color: _coralPrimary),
+                                style: TextStyle(
+                                  color: isDark
+                                      ? const Color(0xFF34C77B)
+                                      : _coralPrimary,
+                                ),
                               ),
                             ],
                           ),
@@ -591,8 +688,8 @@ class _LoginScreenState extends State<LoginScreen> {
                                   Text(
                                     slide.title,
                                     textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      color: _navy,
+                                    style: TextStyle(
+                                      color: isDark ? Colors.white : _navy,
                                       fontSize: 19,
                                       fontWeight: FontWeight.w800,
                                       letterSpacing: -0.3,
@@ -602,8 +699,10 @@ class _LoginScreenState extends State<LoginScreen> {
                                   Text(
                                     slide.subtitle,
                                     textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      color: _slate,
+                                    style: TextStyle(
+                                      color: isDark
+                                          ? const Color(0xFF9A9CA8)
+                                          : _slate,
                                       fontSize: 13,
                                       height: 1.35,
                                     ),
@@ -627,7 +726,13 @@ class _LoginScreenState extends State<LoginScreen> {
                             height: 4,
                             width: active ? 28 : 16,
                             decoration: BoxDecoration(
-                              color: active ? _coralPrimary : _border,
+                              color: active
+                                  ? (isDark
+                                      ? const Color(0xFF34C77B)
+                                      : _coralPrimary)
+                                  : (isDark
+                                      ? const Color(0xFF2B2E3B)
+                                      : _border),
                               borderRadius: BorderRadius.circular(4),
                             ),
                           );
@@ -651,8 +756,8 @@ class _LoginScreenState extends State<LoginScreen> {
                           _isSignUp ? 'Create your account' : 'Welcome back',
                           key: ValueKey<bool>(_isSignUp),
                           textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: _navy,
+                          style: TextStyle(
+                            color: isDark ? Colors.white : _navy,
                             fontSize: 22,
                             fontWeight: FontWeight.w800,
                             letterSpacing: -0.3,
@@ -662,7 +767,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       const SizedBox(height: 14),
 
                       // Gliding Segmented Control (Log in | Sign up)
-                      _buildGlidingSwitcher(),
+                      _buildGlidingSwitcher(isDark),
 
                       const SizedBox(height: 16),
 
@@ -698,11 +803,15 @@ class _LoginScreenState extends State<LoginScreen> {
                                           textCapitalization:
                                               TextCapitalization.words,
                                           textInputAction: TextInputAction.next,
-                                          style: const TextStyle(
-                                            color: _navy,
+                                          cursorColor: isDark
+                                              ? const Color(0xFF34C77B)
+                                              : null,
+                                          style: TextStyle(
+                                            color: isDark ? Colors.white : _navy,
                                             fontSize: 14.5,
                                           ),
                                           decoration: _inputDecoration(
+                                            isDark: isDark,
                                             label: 'Full name',
                                             hint: 'e.g., Ananya Rao',
                                             prefixIcon:
@@ -728,11 +837,14 @@ class _LoginScreenState extends State<LoginScreen> {
                               controller: _emailController,
                               keyboardType: TextInputType.emailAddress,
                               textInputAction: TextInputAction.next,
-                              style: const TextStyle(
-                                color: _navy,
+                              cursorColor:
+                                  isDark ? const Color(0xFF34C77B) : null,
+                              style: TextStyle(
+                                color: isDark ? Colors.white : _navy,
                                 fontSize: 14.5,
                               ),
                               decoration: _inputDecoration(
+                                isDark: isDark,
                                 label: 'Email address',
                                 hint: 'you@example.com',
                                 prefixIcon: Icons.mail_outline_rounded,
@@ -757,11 +869,14 @@ class _LoginScreenState extends State<LoginScreen> {
                               textInputAction: TextInputAction.done,
                               onFieldSubmitted: (_) =>
                                   isBusy ? null : _submitEmailAuth(),
-                              style: const TextStyle(
-                                color: _navy,
+                              cursorColor:
+                                  isDark ? const Color(0xFF34C77B) : null,
+                              style: TextStyle(
+                                color: isDark ? Colors.white : _navy,
                                 fontSize: 14.5,
                               ),
                               decoration: _inputDecoration(
+                                isDark: isDark,
                                 label: 'Password',
                                 hint: _isSignUp
                                     ? 'Create a password'
@@ -772,7 +887,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                     _obscurePassword
                                         ? Icons.visibility_outlined
                                         : Icons.visibility_off_outlined,
-                                    color: _mutedSlate,
+                                    color: isDark
+                                        ? const Color(0xFF7E8190)
+                                        : _mutedSlate,
                                     size: 20,
                                   ),
                                   onPressed: () => setState(
@@ -827,8 +944,12 @@ class _LoginScreenState extends State<LoginScreen> {
                                                 ),
                                                 size: 15,
                                                 color: _passwordMeetsLength
-                                                    ? _success
-                                                    : _mutedSlate,
+                                                    ? (isDark
+                                                        ? const Color(0xFF34C77B)
+                                                        : _success)
+                                                    : (isDark
+                                                        ? const Color(0xFF9A9CA8)
+                                                        : _mutedSlate),
                                               ),
                                             ),
                                             const SizedBox(width: 6),
@@ -842,8 +963,12 @@ class _LoginScreenState extends State<LoginScreen> {
                                                     ? FontWeight.w600
                                                     : FontWeight.w400,
                                                 color: _passwordMeetsLength
-                                                    ? _success
-                                                    : _mutedSlate,
+                                                    ? (isDark
+                                                        ? const Color(0xFF34C77B)
+                                                        : _success)
+                                                    : (isDark
+                                                        ? const Color(0xFF9A9CA8)
+                                                        : _mutedSlate),
                                               ),
                                               child: const Text(
                                                 'At least 6 characters',
@@ -860,7 +985,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                               ? null
                                               : _showForgotPasswordDialog,
                                           style: TextButton.styleFrom(
-                                            foregroundColor: _coralPrimary,
+                                            foregroundColor: isDark
+                                                ? const Color(0xFF34C77B)
+                                                : _coralPrimary,
                                             splashFactory: NoSplash.splashFactory,
                                             padding: const EdgeInsets.only(
                                               top: 6,
@@ -894,25 +1021,33 @@ class _LoginScreenState extends State<LoginScreen> {
                             vertical: 9,
                           ),
                           decoration: BoxDecoration(
-                            color: _blushSoft,
+                            color: isDark
+                                ? const Color(0xFF2D191C)
+                                : _blushSoft,
                             borderRadius: BorderRadius.circular(10),
                             border: Border.all(
-                              color: _coralPrimary.withValues(alpha: 0.35),
+                              color: isDark
+                                  ? const Color(0xFF52272D)
+                                  : _coralPrimary.withValues(alpha: 0.35),
                             ),
                           ),
                           child: Row(
                             children: [
-                              const Icon(
+                              Icon(
                                 Icons.error_outline_rounded,
-                                color: _coralPrimary,
+                                color: isDark
+                                    ? const Color(0xFFF87171)
+                                    : _coralPrimary,
                                 size: 17,
                               ),
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
                                   _authError!,
-                                  style: const TextStyle(
-                                    color: _navy,
+                                  style: TextStyle(
+                                    color: isDark
+                                        ? const Color(0xFFF87171)
+                                        : _navy,
                                     fontSize: 12,
                                     fontWeight: FontWeight.w500,
                                   ),
@@ -933,11 +1068,30 @@ class _LoginScreenState extends State<LoginScreen> {
                           height: 52,
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
-                            color: isBusy
-                                ? _coralPrimary.withValues(alpha: 0.6)
-                                : _coralPrimary,
+                            color: isDark
+                                ? null
+                                : (isBusy
+                                    ? _coralPrimary.withValues(alpha: 0.6)
+                                    : _coralPrimary),
+                            gradient: isDark
+                                ? LinearGradient(
+                                    colors: isBusy
+                                        ? [
+                                            const Color(0xFF1E844E)
+                                                .withValues(alpha: 0.6),
+                                            const Color(0xFF16693D)
+                                                .withValues(alpha: 0.6),
+                                          ]
+                                        : const [
+                                            Color(0xFF1E844E),
+                                            Color(0xFF16693D),
+                                          ],
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                  )
+                                : null,
                             borderRadius: BorderRadius.circular(14),
-                            boxShadow: isBusy
+                            boxShadow: isBusy || isDark
                                 ? null
                                 : [
                                     BoxShadow(
@@ -978,19 +1132,33 @@ class _LoginScreenState extends State<LoginScreen> {
                       // Subtle divider
                       Row(
                         children: [
-                          const Expanded(child: Divider(color: _border)),
+                          Expanded(
+                            child: Divider(
+                              color: isDark
+                                  ? const Color(0xFF272A36)
+                                  : _border,
+                            ),
+                          ),
                           Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 12),
                             child: Text(
                               'or',
                               style: TextStyle(
-                                color: _mutedSlate.withValues(alpha: 0.9),
+                                color: isDark
+                                    ? const Color(0xFF9A9CA8)
+                                    : _mutedSlate.withValues(alpha: 0.9),
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
                           ),
-                          const Expanded(child: Divider(color: _border)),
+                          Expanded(
+                            child: Divider(
+                              color: isDark
+                                  ? const Color(0xFF272A36)
+                                  : _border,
+                            ),
+                          ),
                         ],
                       ),
 
@@ -1004,26 +1172,35 @@ class _LoginScreenState extends State<LoginScreen> {
                           height: 50,
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           decoration: BoxDecoration(
-                            color: _bgWhite,
+                            color: isDark
+                                ? const Color(0xFF252834)
+                                : _bgWhite,
                             borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: _border, width: 1.2),
+                            border: Border.all(
+                              color: isDark
+                                  ? const Color(0xFF35394A)
+                                  : _border,
+                              width: 1.2,
+                            ),
                           ),
                           child: _isGoogleLoading
-                              ? const Center(
+                              ? Center(
                                   child: SizedBox(
                                     width: 20,
                                     height: 20,
                                     child: CircularProgressIndicator(
                                       strokeWidth: 2,
-                                      color: _coralPrimary,
+                                      color: isDark
+                                          ? const Color(0xFF34C77B)
+                                          : _coralPrimary,
                                     ),
                                   ),
                                 )
-                              : const Row(
+                              : Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
-                                    _GoogleGMark(size: 19),
-                                    SizedBox(width: 10),
+                                    const _GoogleGMark(size: 19),
+                                    const SizedBox(width: 10),
                                     Flexible(
                                       child: Text(
                                         'Continue with Google',
@@ -1031,7 +1208,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                         style: TextStyle(
                                           fontSize: 15,
                                           fontWeight: FontWeight.w600,
-                                          color: _navy,
+                                          color: isDark
+                                              ? const Color(0xFFF2F3F7)
+                                              : _navy,
                                         ),
                                       ),
                                     ),
@@ -1043,21 +1222,25 @@ class _LoginScreenState extends State<LoginScreen> {
                       const SizedBox(height: 16),
 
                       // Footer disclaimer + legal caption
-                      const Text(
+                      Text(
                         'For informational support only — not a medical diagnosis.',
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          color: _mutedSlate,
+                          color: isDark
+                              ? const Color(0xFF9A9CA8)
+                              : _mutedSlate,
                           fontSize: 11.5,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
                       const SizedBox(height: 4),
-                      const Text(
+                      Text(
                         'Terms of Service · Privacy Policy',
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          color: _mutedSlate,
+                          color: isDark
+                              ? const Color(0xFF9A9CA8)
+                              : _mutedSlate,
                           fontSize: 11,
                         ),
                       ),
@@ -1127,20 +1310,26 @@ class _IllustrationCardFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       width: 244,
       height: 144,
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: isDark ? const Color(0xFF1E2029) : Colors.white,
         borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: _LoginScreenState._blushTint, width: 1.5),
-        boxShadow: [
-          BoxShadow(
-            color: _LoginScreenState._coralPrimary.withValues(alpha: 0.08),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
-          ),
-        ],
+        border: Border.all(
+          color: isDark ? const Color(0xFF2B2E3B) : _LoginScreenState._blushTint,
+          width: 1.5,
+        ),
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: _LoginScreenState._coralPrimary.withValues(alpha: 0.08),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8),
+                ),
+              ],
       ),
       child: child,
     );
@@ -1152,6 +1341,9 @@ class _ScanIllustration extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent =
+        isDark ? const Color(0xFF34C77B) : _LoginScreenState._coralPrimary;
     return _IllustrationCardFrame(
       child: Stack(
         alignment: Alignment.center,
@@ -1168,14 +1360,16 @@ class _ScanIllustration extends StatelessWidget {
                       width: 26,
                       height: 26,
                       decoration: BoxDecoration(
-                        color: _LoginScreenState._blushTint,
+                        color: isDark
+                            ? const Color(0xFF173325)
+                            : _LoginScreenState._blushTint,
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: const Center(
+                      child: Center(
                         child: Text(
                           'Rx',
                           style: TextStyle(
-                            color: _LoginScreenState._coralPrimary,
+                            color: accent,
                             fontWeight: FontWeight.w800,
                             fontSize: 12,
                           ),
@@ -1187,7 +1381,9 @@ class _ScanIllustration extends StatelessWidget {
                       child: Container(
                         height: 8,
                         decoration: BoxDecoration(
-                          color: _LoginScreenState._border,
+                          color: isDark
+                              ? const Color(0xFF2B2E3B)
+                              : _LoginScreenState._border,
                           borderRadius: BorderRadius.circular(4),
                         ),
                       ),
@@ -1199,7 +1395,9 @@ class _ScanIllustration extends StatelessWidget {
                   height: 7,
                   width: 120,
                   decoration: BoxDecoration(
-                    color: _LoginScreenState._surface,
+                    color: isDark
+                        ? const Color(0xFF252834)
+                        : _LoginScreenState._surface,
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ),
@@ -1208,7 +1406,9 @@ class _ScanIllustration extends StatelessWidget {
                   height: 7,
                   width: 92,
                   decoration: BoxDecoration(
-                    color: _LoginScreenState._surface,
+                    color: isDark
+                        ? const Color(0xFF252834)
+                        : _LoginScreenState._surface,
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ),
@@ -1217,14 +1417,16 @@ class _ScanIllustration extends StatelessWidget {
                   height: 18,
                   width: 108,
                   decoration: BoxDecoration(
-                    color: _LoginScreenState._blushSoft,
+                    color: isDark
+                        ? const Color(0xFF173325)
+                        : _LoginScreenState._blushSoft,
                     borderRadius: BorderRadius.circular(9),
                   ),
-                  child: const Center(
+                  child: Center(
                     child: Text(
                       '500 mg • 1-0-1',
                       style: TextStyle(
-                        color: _LoginScreenState._coralPrimary,
+                        color: accent,
                         fontSize: 9.5,
                         fontWeight: FontWeight.w700,
                       ),
@@ -1243,9 +1445,9 @@ class _ScanIllustration extends StatelessWidget {
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   colors: [
-                    _LoginScreenState._coralPrimary.withValues(alpha: 0.0),
-                    _LoginScreenState._coralPrimary,
-                    _LoginScreenState._coralPrimary.withValues(alpha: 0.0),
+                    accent.withValues(alpha: 0.0),
+                    accent,
+                    accent.withValues(alpha: 0.0),
                   ],
                 ),
               ),
@@ -1262,6 +1464,9 @@ class _ReminderIllustration extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final successColor =
+        isDark ? const Color(0xFF34C77B) : _LoginScreenState._success;
     return _IllustrationCardFrame(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -1273,25 +1478,29 @@ class _ReminderIllustration extends StatelessWidget {
               children: [
                 Container(
                   padding: const EdgeInsets.all(7),
-                  decoration: const BoxDecoration(
-                    color: _LoginScreenState._blushTint,
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? const Color(0xFF173325)
+                        : _LoginScreenState._blushTint,
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(
+                  child: Icon(
                     Icons.notifications_active_rounded,
-                    color: _LoginScreenState._coralPrimary,
+                    color: isDark
+                        ? const Color(0xFF34C77B)
+                        : _LoginScreenState._coralPrimary,
                     size: 16,
                   ),
                 ),
                 const SizedBox(width: 10),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         '08:00 AM • Morning',
                         style: TextStyle(
-                          color: _LoginScreenState._navy,
+                          color: isDark ? Colors.white : _LoginScreenState._navy,
                           fontWeight: FontWeight.w700,
                           fontSize: 11.5,
                         ),
@@ -1299,7 +1508,9 @@ class _ReminderIllustration extends StatelessWidget {
                       Text(
                         'Take 1 dose after meal',
                         style: TextStyle(
-                          color: _LoginScreenState._mutedSlate,
+                          color: isDark
+                              ? const Color(0xFF9A9CA8)
+                              : _LoginScreenState._mutedSlate,
                           fontSize: 10,
                         ),
                       ),
@@ -1315,14 +1526,16 @@ class _ReminderIllustration extends StatelessWidget {
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 5),
                     decoration: BoxDecoration(
-                      color: _LoginScreenState._success.withValues(alpha: 0.12),
+                      color: isDark
+                          ? const Color(0xFF173325)
+                          : _LoginScreenState._success.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: const Center(
+                    child: Center(
                       child: Text(
                         'Taken ✓',
                         style: TextStyle(
-                          color: _LoginScreenState._success,
+                          color: successColor,
                           fontWeight: FontWeight.w700,
                           fontSize: 10.5,
                         ),
@@ -1335,15 +1548,23 @@ class _ReminderIllustration extends StatelessWidget {
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 5),
                     decoration: BoxDecoration(
-                      color: _LoginScreenState._surface,
+                      color: isDark
+                          ? const Color(0xFF131419)
+                          : _LoginScreenState._surface,
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: _LoginScreenState._border),
+                      border: Border.all(
+                        color: isDark
+                            ? const Color(0xFF2B2E3B)
+                            : _LoginScreenState._border,
+                      ),
                     ),
-                    child: const Center(
+                    child: Center(
                       child: Text(
                         'Snooze 15m',
                         style: TextStyle(
-                          color: _LoginScreenState._slate,
+                          color: isDark
+                              ? const Color(0xFF9A9CA8)
+                              : _LoginScreenState._slate,
                           fontWeight: FontWeight.w600,
                           fontSize: 10.5,
                         ),
@@ -1365,6 +1586,7 @@ class _ChatIllustration extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return _IllustrationCardFrame(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
@@ -1377,7 +1599,9 @@ class _ChatIllustration extends StatelessWidget {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
                 decoration: BoxDecoration(
-                  color: _LoginScreenState._coralPrimary,
+                  color: isDark
+                      ? const Color(0xFF1E844E)
+                      : _LoginScreenState._coralPrimary,
                   borderRadius: BorderRadius.circular(12).copyWith(
                     bottomRight: Radius.zero,
                   ),
@@ -1398,16 +1622,22 @@ class _ChatIllustration extends StatelessWidget {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
                 decoration: BoxDecoration(
-                  color: _LoginScreenState._blushSoft,
+                  color: isDark
+                      ? const Color(0xFF252834)
+                      : _LoginScreenState._blushSoft,
                   borderRadius: BorderRadius.circular(12).copyWith(
                     bottomLeft: Radius.zero,
                   ),
-                  border: Border.all(color: _LoginScreenState._blushTint),
+                  border: Border.all(
+                    color: isDark
+                        ? const Color(0xFF35394A)
+                        : _LoginScreenState._blushTint,
+                  ),
                 ),
-                child: const Text(
+                child: Text(
                   'Morning & night — 1 dose each.',
                   style: TextStyle(
-                    color: _LoginScreenState._navy,
+                    color: isDark ? Colors.white : _LoginScreenState._navy,
                     fontSize: 10,
                     fontWeight: FontWeight.w600,
                   ),
@@ -1426,6 +1656,9 @@ class _SyncIllustration extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final accent =
+        isDark ? const Color(0xFF34C77B) : _LoginScreenState._coralPrimary;
     return _IllustrationCardFrame(
       child: Center(
         child: Row(
@@ -1434,32 +1667,40 @@ class _SyncIllustration extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: _LoginScreenState._surface,
+                color: isDark
+                    ? const Color(0xFF131419)
+                    : _LoginScreenState._surface,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: _LoginScreenState._border),
+                border: Border.all(
+                  color: isDark
+                      ? const Color(0xFF2B2E3B)
+                      : _LoginScreenState._border,
+                ),
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.smartphone_rounded,
-                color: _LoginScreenState._navy,
+                color: isDark ? Colors.white : _LoginScreenState._navy,
                 size: 24,
               ),
             ),
             const SizedBox(width: 12),
-            const Icon(
+            Icon(
               Icons.sync_rounded,
-              color: _LoginScreenState._coralPrimary,
+              color: accent,
               size: 24,
             ),
             const SizedBox(width: 12),
             Container(
               padding: const EdgeInsets.all(10),
-              decoration: const BoxDecoration(
-                color: _LoginScreenState._blushTint,
+              decoration: BoxDecoration(
+                color: isDark
+                    ? const Color(0xFF173325)
+                    : _LoginScreenState._blushTint,
                 shape: BoxShape.circle,
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.cloud_done_rounded,
-                color: _LoginScreenState._coralPrimary,
+                color: accent,
                 size: 24,
               ),
             ),

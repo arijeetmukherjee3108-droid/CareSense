@@ -7,6 +7,7 @@ import 'package:frontend/main.dart' show themeNotifier;
 import 'package:frontend/screens/history_screen.dart';
 import 'package:frontend/screens/prescription_history_screen.dart';
 import 'package:frontend/screens/profile_edit_screen.dart';
+import 'package:frontend/core/user_storage.dart';
 import 'package:frontend/screens/profile_screen.dart';
 import 'package:frontend/services/notification_service.dart';
 import 'package:frontend/services/sync_service.dart';
@@ -26,7 +27,7 @@ void main() {
 
     themeNotifier.value = ThemeMode.light;
     SharedPreferences.setMockInitialValues({
-      'screening_history': jsonEncode([
+      UserStorage.key('screening_history'): jsonEncode([
         {
           'prediction': 'nv',
           'confidence': 0.999,
@@ -41,7 +42,7 @@ void main() {
           'date': now.toIso8601String(),
         },
       ]),
-      'saved_medications': jsonEncode([
+      UserStorage.key('saved_medications'): jsonEncode([
         {
           'id': 'med-1',
           'name': 'Paracetamol',
@@ -86,7 +87,7 @@ void main() {
           'duration_days': 5,
         },
       ]),
-      'saved_prescriptions': jsonEncode([
+      UserStorage.key('saved_prescriptions'): jsonEncode([
         {
           'date': now.toIso8601String(),
           'medicines': [
@@ -169,13 +170,13 @@ void main() {
 
     // Active Meds dynamically updates on both delete (2 -> 0) and add (0 -> 1)
     expect(find.text('2'), findsNWidgets(2));
-    await prefs.setString('saved_medications', jsonEncode([]));
+    await prefs.setString(UserStorage.key('saved_medications'), jsonEncode([]));
     SyncService.syncCompletedTick.value++;
     await tester.pumpAndSettle();
     expect(find.text('0'), findsOneWidget);
 
     await prefs.setString(
-      'saved_medications',
+      UserStorage.key('saved_medications'),
       jsonEncode([
         {
           'id': 'med-new',
@@ -330,9 +331,138 @@ void main() {
     await tester.tap(find.widgetWithText(ElevatedButton, 'Delete'));
     await tester.pumpAndSettle();
     final prefs = await SharedPreferences.getInstance();
-    final remainingMeds = jsonDecode(prefs.getString('saved_medications') ?? '[]') as List;
+    final remainingMeds = jsonDecode(prefs.getString(UserStorage.key('saved_medications')) ?? '[]') as List;
     final remainingIds = remainingMeds.map((m) => (m as Map)['id']).toSet();
     expect(remainingIds.contains('med-1'), isFalse);
     expect(remainingIds.contains('med-2'), isFalse);
+  });
+
+  testWidgets(
+      'My Profile & Prescription History Dark Mode palette + live Light/Dark switch render cleanly',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 820);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final modeNotifier = ValueNotifier<ThemeMode>(ThemeMode.dark);
+    addTearDown(modeNotifier.dispose);
+
+    await tester.pumpWidget(
+      ValueListenableBuilder<ThemeMode>(
+        valueListenable: modeNotifier,
+        builder: (_, mode, _) => MaterialApp(
+          theme: ThemeData.light(),
+          darkTheme: ThemeData.dark(),
+          themeMode: mode,
+          home: const ProfileScreen(
+            displayNameOverride: 'Arijeet Mukherjee',
+            emailOverride: 'arijeet@example.com',
+            remindersEnabledOverride: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Dark Mode canvas #121215 & rounded header #18191F
+    final darkScaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(darkScaffold.backgroundColor, const Color(0xFF121215));
+    final darkHeader = tester.widget<Container>(
+      find
+          .ancestor(
+            of: find.text('My Profile'),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    expect((darkHeader.decoration as BoxDecoration).color, const Color(0xFF18191F));
+
+    // Hero card uses #1E2029 surface & #2B2E3B border; Edit profile uses #34C77B
+    final editProfileText = tester.widget<Text>(find.text('Edit profile'));
+    expect(editProfileText.style?.color, const Color(0xFF34C77B));
+
+    // Destructive row uses #F87171
+    final deleteText = tester.widget<Text>(find.text('Delete My Data'));
+    expect(deleteText.style?.color, const Color(0xFFF87171));
+
+    // Live switch to Light Mode updates canvas to #E5E8CE & header to #FAFBF7
+    modeNotifier.value = ThemeMode.light;
+    await tester.pumpAndSettle();
+    final lightScaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(lightScaffold.backgroundColor, const Color(0xFFE5E8CE));
+    final lightHeader = tester.widget<Container>(
+      find
+          .ancestor(
+            of: find.text('My Profile'),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    expect((lightHeader.decoration as BoxDecoration).color, const Color(0xFFFAFBF7));
+
+    // Prescription History respects Dark Mode & shows manual no-photo caption when expanded
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.light(),
+        darkTheme: ThemeData.dark(),
+        themeMode: ThemeMode.dark,
+        home: const PrescriptionHistoryScreen(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final rxScaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(rxScaffold.backgroundColor, const Color(0xFF121215));
+    await tester.tap(find.textContaining('2 medicines'));
+    await tester.pumpAndSettle();
+    expect(find.text('Added manually · No prescription photo'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Sign Out? dialog keeps balanced equal-width Cancel & Sign Out buttons side-by-side
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.light(),
+        darkTheme: ThemeData.dark(),
+        themeMode: ThemeMode.dark,
+        home: const ProfileScreen(
+          displayNameOverride: 'Arijeet Mukherjee',
+          emailOverride: 'arijeet@example.com',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Sign Out'));
+    await tester.tap(find.text('Sign Out'));
+    await tester.pumpAndSettle();
+    final cancelBtn = find.widgetWithText(OutlinedButton, 'Cancel');
+    final signOutBtn = find.widgetWithText(ElevatedButton, 'Sign Out');
+    final cancelRect = tester.getRect(cancelBtn);
+    final signOutRect = tester.getRect(signOutBtn);
+    expect(cancelRect.center.dy, closeTo(signOutRect.center.dy, 1.0));
+    expect(cancelRect.width, closeTo(signOutRect.width, 1.0));
+    expect(signOutRect.height, closeTo(44.0, 0.5));
+    expect(cancelRect.left, lessThan(signOutRect.left));
+    final signOutStyle = tester.widget<ElevatedButton>(signOutBtn).style;
+    expect(
+      signOutStyle?.backgroundColor?.resolve({}),
+      const Color(0xFFC93B44),
+    );
+    await tester.tap(cancelBtn);
+    await tester.pumpAndSettle();
+
+    // Screening History renders Dark Mode palette & 72x72 thumbnail frame
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.light(),
+        darkTheme: ThemeData.dark(),
+        themeMode: ThemeMode.dark,
+        home: const HistoryScreen(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final histScaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(histScaffold.backgroundColor, const Color(0xFF121215));
+    expect(find.text('High Risk'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

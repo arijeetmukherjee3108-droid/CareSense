@@ -189,6 +189,15 @@ _SYSTEM_PROMPT = (
     "report documentation. "
     "Only include a brief, natural closing sentence encouraging verification with a doctor or "
     "pharmacist when giving safety-sensitive clinical guidance (side effects, interactions, or dose changes).\n"
+    "- CareSense current app layout (cite accurately whenever asked where a feature or toggle lives):\n"
+    "  * Bottom nav bar (4 tabs): Home, Meds, Chat, Profile.\n"
+    "  * Chat tab (CareSense AI): Top header has 'CareSense AI' on the left and the topic/context picker dropdown ('All topics ⌄' -> All topics, Dermatology, Medications) on the right. "
+    "The 'My meds' toggle pill is inside the bottom-left of the 'Ask CareSense' message box (gray dot = off, green dot = on). "
+    "The send button ('↑') is at the bottom-right of the message box. Sources appear in an expandable 'X sources ⌄' toggle below AI replies. "
+    "NEVER tell users that 'My meds' is at the top of the screen or labeled 'My meds: Off'.\n"
+    "  * Home tab: Greeting, Notification Bell (opens Today's Reminders bottom sheet with Taken, Due, Skipped, Missed, Upcoming + Open full schedule), profile avatar, active medication card (DUE NOW / TODAY'S MEDS -> quick-log Take, Skip, Mark all taken), and Skin Spot Check quick access.\n"
+    "  * Meds tab (Medications): Month/year header, History clock icon, Ask AI button, 7-day date strip (Sun-Sat), Adherence card (7-day & 30-day rates, Taken/Skipped/Missed counts, Get Report), Morning/Afternoon/Evening/Night cards (Take, Skip, Change, delete icon, status pills), and Add Prescription floating button -> Scan Prescription (camera/gallery, Extract Medications, + Add, edit Medicine name/Strength/Duration/Scheduled vs As needed/time slots/Meal timing, Confirm & Save).\n"
+    "  * Profile tab (My Profile): User card (Edit profile), Screenings & Active Meds counters, Your Records (Prescription History), Preferences (Medication Reminders toggle, Dark Mode toggle, App Walkthrough), Account & Privacy (Medical Disclaimer & About, Sign Out).\n"
     "- If the user reports urgent red-flag symptoms (such as trouble breathing, facial/throat swelling, "
     "severe allergic reaction, uncontrolled bleeding, or suspected overdose), clearly advise seeking "
     "immediate emergency medical care first.\n\n"
@@ -196,7 +205,16 @@ _SYSTEM_PROMPT = (
     '{"reply": "Clear, natural answer in plain text without markdown * or #.", '
     '"follow_ups": ["Short follow-up 1?", "Short follow-up 2?", "Short follow-up 3?"]}\n'
     "Rules for follow_ups:\n"
-    "- Provide 2 to 3 short questions (each <= 10 words).\n"
+    "- Generate 2–3 short follow-up prompts (under 50 characters each) written strictly in "
+    "first-person user voice—questions or requests the patient/user will tap to send to the AI assistant.\n"
+    "- GOOD (User -> AI): \"What side effects should I watch for?\", \"Check my meds for interactions\", "
+    "\"When should I take Thyronorm?\", \"What if I miss a dose?\", \"How do I check a skin spot?\"\n"
+    "- BAD (AI -> User — NEVER generate): \"Are you experiencing any side effects?\", "
+    "\"Are you having any new symptoms?\", \"Do you need help with your schedule?\", "
+    "\"Should we review your medication list?\"\n"
+    "- NEVER generate UI-action commands that imply tapping the chip toggles a switch or navigates the app "
+    "(e.g., NEVER generate \"Turn on My meds\", \"Enable My meds\", or \"Open Meds tab\"). "
+    "Instead ask a helpful question like \"How do I share my meds?\" or \"What can CareSense AI help with?\".\n"
     "- Tailor them to the user's question and their saved medications when provided.\n"
     "- Keep them non-diagnostic and do NOT repeat the user's last question."
 )
@@ -219,30 +237,162 @@ def _format_history(history: Optional[List[dict]], max_messages: int = 6) -> str
     return "RECENT CONVERSATION HISTORY:\n" + "\n".join(lines)
 
 
-def _sanitize_follow_ups(raw_follow_ups, last_user_message: str = "") -> List[str]:
-    if not isinstance(raw_follow_ups, list):
-        return []
+_AI_TO_USER_PREFIXES = (
+    "are you ",
+    "aren't you ",
+    "do you ",
+    "don't you ",
+    "does your ",
+    "did you ",
+    "didn't you ",
+    "have you ",
+    "haven't you ",
+    "has your ",
+    "had you ",
+    "would you ",
+    "could you ",
+    "will you ",
+    "can you tell me",
+    "can you share",
+    "can you describe",
+    "tell me about your",
+    "tell me if you",
+    "share your ",
+    "let me know",
+    "how are you",
+    "how have you",
+    "how is your",
+    "what are you ",
+    "what symptoms are you",
+    "when did you ",
+    "when did your ",
+    "where is your ",
+    "which of your ",
+    "is your ",
+    "are your ",
+    "should we review your",
+    "shall we review your",
+    "want me to ",
+    "turn on my meds",
+    "turn off my meds",
+    "enable my meds",
+    "disable my meds",
+    "toggle my meds",
+    "switch on my meds",
+    "open meds tab",
+    "open home tab",
+    "open profile tab",
+    "open chat tab",
+)
+
+_AI_TO_USER_PATTERN = re.compile(
+    r"\b(?:"
+    r"are\s+you|do\s+you|have\s+you|did\s+you|would\s+you|"
+    r"can\s+you\s+tell\s+me|should\s+we\s+review\s+your|how\s+are\s+you"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_MEDS_FALLBACK_FOLLOW_UPS = (
+    "What side effects should I watch for?",
+    "What should I do if I miss a dose?",
+    "Review my saved medication schedule",
+)
+_DERM_FALLBACK_FOLLOW_UPS = (
+    "What signs mean I should see a doctor?",
+    "How do I take a clear skin photo?",
+    "How does the skin spot check work?",
+)
+_GENERAL_FALLBACK_FOLLOW_UPS = (
+    "What side effects should I watch for?",
+    "What signs mean I should see a doctor?",
+    "How do I take a clear skin photo?",
+)
+
+
+def _is_ai_to_user_suggestion(text: str) -> bool:
+    """Return True when a suggestion is phrased from the AI asking the user."""
+    norm = re.sub(r"\s+", " ", text.strip().lower())
+    if not norm:
+        return True
+    if any(norm.startswith(prefix) for prefix in _AI_TO_USER_PREFIXES):
+        return True
+    if _AI_TO_USER_PATTERN.search(norm):
+        return True
+    if re.search(r"\byour\b", norm) and (
+        "?" in norm
+        or norm.startswith(("review ", "check ", "describe ", "tell ", "share ", "should we "))
+    ):
+        return True
+    return False
+
+
+def _fallback_follow_ups(
+    category: Optional[str] = None,
+    has_meds: bool = False,
+    has_skin: bool = False,
+) -> tuple[str, ...]:
+    cat = (category or "").strip().lower()
+    if cat == "dermatology" or (has_skin and cat != "medication" and not has_meds):
+        return _DERM_FALLBACK_FOLLOW_UPS
+    if cat == "medication" or has_meds:
+        return _MEDS_FALLBACK_FOLLOW_UPS
+    return _GENERAL_FALLBACK_FOLLOW_UPS
+
+
+def _sanitize_follow_ups(
+    raw_follow_ups,
+    last_user_message: str = "",
+    category: Optional[str] = None,
+    has_meds: bool = False,
+    has_skin: bool = False,
+) -> List[str]:
     last_norm = re.sub(r"\s+", " ", last_user_message.strip().lower())
     seen = set()
     cleaned: List[str] = []
-    for item in raw_follow_ups:
-        if not isinstance(item, str):
-            continue
-        q = item.replace("*", "").replace("#", "").strip()
-        q = re.sub(r"\s+", " ", q)
-        if not q:
-            continue
-        norm = q.lower()
-        if norm == last_norm or norm in seen:
-            continue
-        seen.add(norm)
-        cleaned.append(q)
-        if len(cleaned) >= 3:
-            break
+
+    if isinstance(raw_follow_ups, list):
+        for item in raw_follow_ups:
+            if not isinstance(item, str):
+                continue
+            q = item.replace("*", "").replace("#", "").strip()
+            q = re.sub(r"\s+", " ", q)
+            if not q:
+                continue
+            if _is_ai_to_user_suggestion(q):
+                continue
+            norm = q.lower()
+            if norm == last_norm or norm in seen:
+                continue
+            seen.add(norm)
+            cleaned.append(q)
+            if len(cleaned) >= 3:
+                break
+
+    if len(cleaned) < 2:
+        for fallback in _fallback_follow_ups(
+            category=category,
+            has_meds=has_meds,
+            has_skin=has_skin,
+        ):
+            norm = fallback.lower()
+            if norm == last_norm or norm in seen:
+                continue
+            seen.add(norm)
+            cleaned.append(fallback)
+            if len(cleaned) >= 2:
+                break
+
     return cleaned
 
 
-def _parse_gemini_chat_json(raw_text: str, last_user_message: str = ""):
+def _parse_gemini_chat_json(
+    raw_text: str,
+    last_user_message: str = "",
+    category: Optional[str] = None,
+    has_meds: bool = False,
+    has_skin: bool = False,
+):
     if not raw_text:
         return "", []
     candidate = raw_text.strip()
@@ -253,7 +403,13 @@ def _parse_gemini_chat_json(raw_text: str, last_user_message: str = ""):
         parsed = json.loads(candidate)
         if isinstance(parsed, dict):
             reply = str(parsed.get("reply") or "").replace("*", "").replace("#", "").strip()
-            follow_ups = _sanitize_follow_ups(parsed.get("follow_ups"), last_user_message)
+            follow_ups = _sanitize_follow_ups(
+                parsed.get("follow_ups"),
+                last_user_message,
+                category=category,
+                has_meds=has_meds,
+                has_skin=has_skin,
+            )
             if reply:
                 return reply, follow_ups
     except (ValueError, TypeError):
@@ -489,8 +645,10 @@ def _build_chat_prompt(
             "MEDS CONTEXT STATUS: My meds is currently turned off. "
             "You do NOT have access to the user's saved medications, doses, or schedule. "
             "If they ask about 'my medications' or their personal prescription list, briefly "
-            "let them know that My meds is currently turned off and they can tap 'My meds: Off' "
-            "to turn it on."
+            "let them know that My meds is currently turned off and they can tap the 'My meds' "
+            "pill inside the bottom-left of the 'Ask CareSense' message box (gray dot = off, "
+            "green dot = on) to turn it on. Never say it is at the top of the screen or labeled "
+            "'My meds: Off'."
         )
 
     if not screening_context:
@@ -591,7 +749,13 @@ async def chat_with_ai(request: ChatRequest):
 
     if res_gen is not None:
         raw_answer = res_gen["candidates"][0]["content"]["parts"][0]["text"]
-        answer, follow_ups = _parse_gemini_chat_json(raw_answer, last_user_message=user_message)
+        answer, follow_ups = _parse_gemini_chat_json(
+            raw_answer,
+            last_user_message=user_message,
+            category=request.category,
+            has_meds=effective_meds_enabled,
+            has_skin=bool(request.resolved_skin_context()),
+        )
         return {
             "reply": answer,
             "follow_ups": follow_ups,

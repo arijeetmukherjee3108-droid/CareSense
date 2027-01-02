@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/screens/result_screen.dart';
+import 'package:frontend/core/user_storage.dart';
 import 'package:frontend/screens/screening_screen.dart';
 import 'package:frontend/widgets/squishy_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -25,14 +26,14 @@ void main() {
   test('mapBiologicalSexToScreeningGender maps profile values cleanly', () {
     expect(mapBiologicalSexToScreeningGender('Male'), 'Male');
     expect(mapBiologicalSexToScreeningGender('female'), 'Female');
-    expect(mapBiologicalSexToScreeningGender('Other'), 'Others');
-    expect(mapBiologicalSexToScreeningGender('Others'), 'Others');
+    expect(mapBiologicalSexToScreeningGender('Other'), 'Other');
+    expect(mapBiologicalSexToScreeningGender('Others'), 'Other');
     expect(mapBiologicalSexToScreeningGender(''), isNull);
     expect(mapBiologicalSexToScreeningGender(null), isNull);
   });
 
   testWidgets(
-      'compact Add spot photo card opens sheet, plain Analyze Image CTA, zero overflows at 360px',
+      'unboxed research caption, streamlined Upload spot photo card & sheet, zero overflows at 360px',
       (tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
@@ -46,10 +47,14 @@ void main() {
     expect(find.text('Skin Spot Check'), findsOneWidget);
     expect(find.text('Upload spot photo'), findsOneWidget);
     expect(
-      find.text('Take a photo or choose from gallery'),
+      find.text('Tap to take a photo or choose from gallery'),
       findsOneWidget,
     );
-    expect(find.text('Tap to upload'), findsOneWidget);
+    // Redundant nested "Tap to upload" pill button removed.
+    expect(find.text('Tap to upload'), findsNothing);
+    // No profile saved -> neutral default without "From profile" label.
+    expect(find.text('From profile'), findsNothing);
+    expect(find.text('30 yrs'), findsOneWidget);
     expect(find.byIcon(Icons.add_a_photo_outlined), findsOneWidget);
     expect(find.byType(Slider), findsNothing);
     expect(find.byIcon(Icons.auto_awesome_outlined), findsNothing);
@@ -67,8 +72,8 @@ void main() {
       isFalse,
     );
 
-    // Tapping the dashed upload box opens the Scan Prescription-style sheet.
-    await tester.tap(find.text('Tap to upload'));
+    // Tapping anywhere on the upload card opens the Scan Prescription-style sheet.
+    await tester.tap(find.text('Upload spot photo'));
     await tester.pumpAndSettle();
     expect(
       find.text(
@@ -83,7 +88,7 @@ void main() {
     Navigator.of(tester.element(find.text('Take photo'))).pop();
     await tester.pumpAndSettle();
 
-    // Body Location opens a compact scrollable sheet with check indicator.
+    // Body Location row opens a clean flat scrollable sheet with check indicator.
     await tester.ensureVisible(find.text('Abdomen'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Abdomen'));
@@ -103,7 +108,7 @@ void main() {
   });
 
   testWidgets(
-      'numeric Age stepper supports profile prefill, buttons, and direct typing',
+      'inline Age stepper & Gender switcher support profile prefill, buttons, and age dialog',
       (tester) async {
     tester.view.physicalSize = const Size(412, 915);
     tester.view.devicePixelRatio = 1.0;
@@ -115,7 +120,7 @@ void main() {
         '${dob.year}-${dob.month.toString().padLeft(2, '0')}-${dob.day.toString().padLeft(2, '0')}';
 
     SharedPreferences.setMockInitialValues({
-      'user_profile_local': jsonEncode({
+      UserStorage.key('profile_cache'): jsonEncode({
         'date_of_birth': dobIso,
         'biological_sex': 'Female',
       }),
@@ -126,50 +131,44 @@ void main() {
 
     final expectedAge = computeAgeFromDob(dobIso)!;
     expect(find.text('From profile'), findsOneWidget);
-    expect(
-      tester.widget<TextField>(find.byType(TextField)).controller?.text,
-      '$expectedAge',
-    );
-    expect(find.text('yrs'), findsOneWidget);
+    expect(find.text('$expectedAge yrs'), findsOneWidget);
 
-    // Stepper + / - buttons update value cleanly and morph badge From profile -> Custom -> From profile.
+    // Stepper + / - buttons update value cleanly and toggle From profile -> Adjusted -> From profile.
     await tester.tap(find.byIcon(Icons.add_rounded));
     await tester.pumpAndSettle();
-    expect(
-      tester.widget<TextField>(find.byType(TextField)).controller?.text,
-      '${expectedAge + 1}',
-    );
-    expect(find.text('Custom'), findsOneWidget);
+    expect(find.text('${expectedAge + 1} yrs'), findsOneWidget);
+    expect(find.text('Adjusted'), findsOneWidget);
     expect(find.text('From profile'), findsNothing);
 
     await tester.tap(find.byIcon(Icons.remove_rounded));
     await tester.pumpAndSettle();
-    expect(
-      tester.widget<TextField>(find.byType(TextField)).controller?.text,
-      '$expectedAge',
-    );
+    expect(find.text('$expectedAge yrs'), findsOneWidget);
     expect(find.text('From profile'), findsOneWidget);
 
-    // Direct numeric typing clamps to 1..120 on submit.
+    // Tapping age label opens quick numeric dialog and clamps to 1..120.
+    await tester.tap(find.text('$expectedAge yrs'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '150');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.tap(find.text('Apply'));
     await tester.pumpAndSettle();
-    expect(
-      tester.widget<TextField>(find.byType(TextField)).controller?.text,
-      '120',
-    );
+    expect(find.text('120 yrs'), findsOneWidget);
+    expect(find.text('Adjusted'), findsOneWidget);
 
-    // Gender remains editable after prefill.
-    await tester.tap(find.text('Others'));
+    // Gender remains editable via segmented switcher after prefill.
+    await tester.tap(find.text('Other'));
     await tester.pumpAndSettle();
-    final othersCheck = find.descendant(
-      of: find.ancestor(
-        of: find.text('Others'),
-        matching: find.byType(AnimatedContainer),
-      ),
-      matching: find.byIcon(Icons.check_rounded),
+    final otherSegment = tester.widget<AnimatedContainer>(
+      find
+          .ancestor(
+            of: find.text('Other'),
+            matching: find.byType(AnimatedContainer),
+          )
+          .first,
     );
-    expect(othersCheck, findsOneWidget);
+    expect(
+      (otherSegment.decoration as BoxDecoration).color,
+      const Color(0xFF18241D),
+    );
   });
 
   testWidgets('vertical drag scrolls cleanly without triggering card stuck squish',
@@ -312,5 +311,99 @@ void main() {
     );
     await headerGesture.up();
     await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+      'ScreeningScreen Dark Mode palette, picker sheets & live Light/Dark toggle render cleanly',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final modeNotifier = ValueNotifier<ThemeMode>(ThemeMode.dark);
+    addTearDown(modeNotifier.dispose);
+
+    await tester.pumpWidget(
+      ValueListenableBuilder<ThemeMode>(
+        valueListenable: modeNotifier,
+        builder: (_, mode, _) => MaterialApp(
+          theme: ThemeData.light(),
+          darkTheme: ThemeData.dark(),
+          themeMode: mode,
+          home: const ScreeningScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Pure Neutral Obsidian canvas #121215 & rounded #18191F header
+    expect(
+      tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+      const Color(0xFF121215),
+    );
+    final darkHeader = tester.widget<Container>(
+      find
+          .ancestor(
+            of: find.text('Skin Spot Check'),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    expect((darkHeader.decoration as BoxDecoration).color, const Color(0xFF18191F));
+
+    // Neutral default Gender ('Other') uses forest emerald #1E844E when no profile is saved
+    final otherSegment = tester.widget<AnimatedContainer>(
+      find
+          .ancestor(
+            of: find.text('Other'),
+            matching: find.byType(AnimatedContainer),
+          )
+          .first,
+    );
+    expect(
+      (otherSegment.decoration as BoxDecoration).color,
+      const Color(0xFF1E844E),
+    );
+
+    // Disabled Analyze Image button uses #232631
+    final cta = tester.widget<AnimatedContainer>(
+      find
+          .ancestor(
+            of: find.text('Analyze Image'),
+            matching: find.byType(AnimatedContainer),
+          )
+          .first,
+    );
+    expect((cta.decoration as BoxDecoration).color, const Color(0xFF232631));
+
+    // Body Location sheet uses #18191F dark surface (no white flash)
+    await tester.ensureVisible(find.text('Abdomen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Abdomen'));
+    await tester.pumpAndSettle();
+    final sheetContainer = tester.widget<Container>(
+      find
+          .ancestor(
+            of: find.text('Body Location').last,
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    expect(
+      (sheetContainer.decoration as BoxDecoration).color,
+      const Color(0xFF18191F),
+    );
+    Navigator.of(tester.element(find.text('Back'))).pop();
+    await tester.pumpAndSettle();
+
+    // Live toggle to Light Mode restores sage canvas #E5E8CE
+    modeNotifier.value = ThemeMode.light;
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+      const Color(0xFFE5E8CE),
+    );
+    expect(tester.takeException(), isNull);
   });
 }

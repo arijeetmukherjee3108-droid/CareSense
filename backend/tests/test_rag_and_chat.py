@@ -18,12 +18,13 @@ class TestCareSenseRAG(unittest.TestCase):
 
     def test_all_four_kb_files_loaded_with_valid_categories(self):
         expected_files = {
+            "app_guide.md",
             "dermatology_lesions.md",
             "screening_and_gradcam.md",
             "medications_and_prescriptions.md",
             "triage_red_flags.md",
         }
-        valid_categories = {"dermatology", "medication", "triage"}
+        valid_categories = {"app_guide", "dermatology", "medication", "triage"}
 
         self.assertGreater(self.count, 0)
         loaded_files = {c.source_file for c in self.rag.chunks}
@@ -33,6 +34,20 @@ class TestCareSenseRAG(unittest.TestCase):
             self.assertTrue(chunk.title.strip())
             self.assertTrue(chunk.content.strip())
             self.assertIn(chunk.category, valid_categories)
+
+    def test_app_guide_retrieves_current_ui_layout(self):
+        results = self.rag.retrieve("Where is the My meds toggle in Chat?", top_k=2)
+        self.assertGreater(len(results), 0)
+        self.assertEqual(results[0].source_file, "app_guide.md")
+        content = results[0].content
+        self.assertIn("bottom-left of the `Ask CareSense` message box", content)
+        self.assertIn("gray dot = off, green dot = on", content)
+        self.assertIn("All topics ⌄", content)
+
+        scan_results = self.rag.retrieve("How do I add a prescription and use Extract Medications?", top_k=2)
+        self.assertGreater(len(scan_results), 0)
+        self.assertEqual(scan_results[0].source_file, "app_guide.md")
+        self.assertIn("Confirm & Save", scan_results[0].content)
 
     def test_melanoma_query_retrieves_dermatology_lesions(self):
         results = self.rag.retrieve("What is Melanoma MEL?", top_k=3)
@@ -99,7 +114,62 @@ class TestChatResponseParsing(unittest.TestCase):
         raw = '```json\n{"reply": "1-0-1 means morning and night.", "follow_ups": ["Can I take it before meals?"]}\n```'
         reply, follow_ups = self._parse_gemini_chat_json(raw)
         self.assertEqual(reply, "1-0-1 means morning and night.")
-        self.assertEqual(follow_ups, ["Can I take it before meals?"])
+        self.assertEqual(follow_ups[0], "Can I take it before meals?")
+        self.assertGreaterEqual(len(follow_ups), 2)
+
+    def test_follow_up_sanitizer_blocks_ai_to_user_and_backfills_user_voice(self):
+        from src.routers.chat import _sanitize_follow_ups
+
+        blocked = _sanitize_follow_ups(
+            [
+                "Are you experiencing any side effects?",
+                "Do you need help with your schedule?",
+                "Should we review your medication list?",
+                "Turn on My meds",
+                "Open Meds tab",
+                "Have you noticed any new symptoms?",
+                "Did you miss a dose today?",
+                "Would you like me to explain interactions?",
+                "Can you tell me how long this lasted?",
+                "How are you feeling today?",
+                "What if I miss a dose?",
+            ],
+            category="medication",
+            has_meds=True,
+        )
+        self.assertIn("What if I miss a dose?", blocked)
+        self.assertGreaterEqual(len(blocked), 2)
+        for q in blocked:
+            low = q.lower()
+            self.assertNotIn("are you", low)
+            self.assertNotIn("do you", low)
+            self.assertNotIn("should we review your", low)
+            self.assertNotIn("have you", low)
+            self.assertNotIn("did you", low)
+            self.assertNotIn("would you", low)
+            self.assertNotIn("can you tell me", low)
+            self.assertNotIn("how are you", low)
+            self.assertNotIn("turn on my meds", low)
+            self.assertNotIn("open meds tab", low)
+
+        derm_fallback = _sanitize_follow_ups(
+            ["Are you having any itching?"],
+            category="dermatology",
+            has_skin=True,
+        )
+        self.assertEqual(
+            derm_fallback,
+            [
+                "What signs mean I should see a doctor?",
+                "How do I take a clear skin photo?",
+            ],
+        )
+
+        # Prompt explicitly states first-person user voice with Good/Bad examples
+        from src.routers.chat import _SYSTEM_PROMPT
+        self.assertIn("first-person user voice", _SYSTEM_PROMPT)
+        self.assertIn("GOOD (User -> AI)", _SYSTEM_PROMPT)
+        self.assertIn("BAD (AI -> User", _SYSTEM_PROMPT)
 
     def test_plain_text_fallback_returns_empty_follow_ups(self):
         raw = "Please consult a **dermatologist** for confirmation."
@@ -275,7 +345,8 @@ class TestChatResponseParsing(unittest.TestCase):
             prompt_off = captured_prompts[-1]
             self.assertNotIn("Thyronorm", prompt_off)
             self.assertIn("My meds is currently turned off", prompt_off)
-            self.assertIn("My meds: Off", prompt_off)
+            self.assertIn("bottom-left of the 'Ask CareSense' message box", prompt_off)
+            self.assertIn("Never say it is at the top of the screen or labeled 'My meds: Off'", prompt_off)
 
     def test_meds_context_off_excludes_meds_and_states_context_disabled(self):
         from unittest.mock import patch
@@ -321,7 +392,8 @@ class TestChatResponseParsing(unittest.TestCase):
         self.assertNotIn("Thyronorm", prompt_text)
         self.assertNotIn("Penicillin", prompt_text)
         self.assertIn("My meds is currently turned off", prompt_text)
-        self.assertIn("My meds: Off", prompt_text)
+        self.assertIn("bottom-left of the 'Ask CareSense' message box", prompt_text)
+        self.assertIn("Never say it is at the top of the screen or labeled 'My meds: Off'", prompt_text)
 
     def test_skin_context_included_when_attached_and_omitted_when_cleared(self):
         from unittest.mock import patch

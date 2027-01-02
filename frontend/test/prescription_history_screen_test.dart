@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/core/user_storage.dart';
 import 'package:frontend/screens/prescription_history_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -21,7 +22,7 @@ void main() {
     await tempImage.writeAsBytes(_kTinyPng);
 
     SharedPreferences.setMockInitialValues({
-      'saved_prescriptions': jsonEncode([
+      UserStorage.key('saved_prescriptions'): jsonEncode([
         {
           'date': '2026-12-31T06:13:00.000Z',
           'imagePath': tempImage.path,
@@ -59,7 +60,7 @@ void main() {
           ],
         },
       ]),
-      'saved_medications': jsonEncode([
+      UserStorage.key('saved_medications'): jsonEncode([
         {'id': 'rx-1', 'name': 'Paracetamol', 'schedule_type': 'daily'},
         {'id': 'rx-2', 'name': 'Cetirizine', 'schedule_type': 'daily'},
       ]),
@@ -126,7 +127,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final prefs = await SharedPreferences.getInstance();
-    final remaining = jsonDecode(prefs.getString('saved_medications') ?? '[]') as List;
+    final remaining = jsonDecode(prefs.getString(UserStorage.key('saved_medications')) ?? '[]') as List;
     expect(remaining, isEmpty);
     expect(tester.takeException(), isNull);
   });

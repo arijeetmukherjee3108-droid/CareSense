@@ -82,6 +82,41 @@ class HomePalette {
     linkArrow: Color(0xFF4D6B4B),
   );
 
-  /// Active permanent app palette.
+  /// Neutral Obsidian dark palette (Zomato-style charcoal + vibrant emerald).
+  static const HomePalette obsidianSage = HomePalette(
+    canvas: Color(0xFF121215),
+    surface: Color(0xFF1C1D22),
+    border: Color(0xFF2A2C34),
+    inputFill: Color(0xFF25262E),
+    chipFill: Color(0xFF25262E),
+    inkPrimary: Color(0xFFFFFFFF),
+    inkSecondary: Color(0xFF9A9AA6),
+    inkMuted: Color(0xFF8E909E),
+    datePillText: Color(0xFF9A9AA6),
+    ctaFill: Color(0xFF2EB872),
+    ctaText: Color(0xFFFFFFFF),
+    accent: Color(0xFF2EB872),
+    accentDeep: Color(0xFF34C77B),
+    accentSoft: Color(0xFF1E1F25),
+    headerWashColor: Color(0xFF2EB872),
+    headerWashAlpha: 0.0,
+    avatarRingAlpha: 0.35,
+    navActiveLabel: Color(0xFFFFFFFF),
+    navInactive: Color(0xFF8E909E),
+    success: Color(0xFF34C77B),
+    warning: Color(0xFFF5B951),
+    danger: Color(0xFFFF7585),
+    linkSecondary: Color(0xFF34C77B),
+    linkArrow: Color(0xFF34C77B),
+  );
+
+  /// Active permanent app palette (light Sage & Cream).
   static const HomePalette active = sageWellness;
+
+  /// Resolves the light Sage & Cream or dark Obsidian Sage palette from context.
+  static HomePalette of(BuildContext context) {
+    return Theme.of(context).brightness == Brightness.dark
+        ? obsidianSage
+        : sageWellness;
+  }
 }

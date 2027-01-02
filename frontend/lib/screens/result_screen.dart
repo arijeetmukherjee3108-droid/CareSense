@@ -192,48 +192,48 @@ class _ResultScreenState extends State<ResultScreen>
     return raw.substring(0, 1).toUpperCase() + raw.substring(1);
   }
 
-  _VerdictStyle _resolveVerdict() {
+  _VerdictStyle _resolveVerdict(bool isDark) {
     final conf = widget.confidence.clamp(0.0, 1.0);
     final isHigh = widget.riskTier.toLowerCase().contains('high');
 
     if (isHigh) {
       if (conf >= 0.75) {
-        return const _VerdictStyle(
+        return _VerdictStyle(
           label: 'HIGH RISK',
-          accent: Color(0xFFB84A39),
+          accent: isDark ? const Color(0xFFF87171) : const Color(0xFFB91C1C),
           recommendation:
               'Prompt dermatologist consultation is strongly advised.',
         );
       }
-      return const _VerdictStyle(
+      return _VerdictStyle(
         label: 'POSSIBLE HIGH RISK',
-        accent: Color(0xFFB84A39),
+        accent: isDark ? const Color(0xFFF87171) : const Color(0xFFB91C1C),
         recommendation:
             'Prompt dermatologist evaluation is recommended.',
       );
     }
 
     if (conf >= 0.85) {
-      return const _VerdictStyle(
+      return _VerdictStyle(
         label: 'BENIGN',
-        accent: Color(0xFF2E6F4E),
+        accent: isDark ? const Color(0xFF4ADE80) : const Color(0xFF1F6E43),
         recommendation:
             'Routine monitoring recommended. Consult a doctor if you notice any changes.',
       );
     }
 
     if (conf >= 0.50) {
-      return const _VerdictStyle(
+      return _VerdictStyle(
         label: 'LOW / MODERATE',
-        accent: Color(0xFFC28228),
+        accent: isDark ? const Color(0xFFF5B041) : const Color(0xFFB4690E),
         recommendation:
             'Routine monitoring recommended. Consult a doctor if you notice any changes.',
       );
     }
 
-    return const _VerdictStyle(
+    return _VerdictStyle(
       label: 'UNCERTAIN',
-      accent: Color(0xFFC28228),
+      accent: isDark ? const Color(0xFFF5B041) : const Color(0xFFB4690E),
       recommendation:
           'Confidence is low — consider a clearer photo or a dermatologist check.',
     );
@@ -266,22 +266,29 @@ class _ResultScreenState extends State<ResultScreen>
     );
   }
 
-  Widget _buildHeader(BuildContext context) {
+  Widget _buildHeader(BuildContext context, bool isDark) {
     final topPadding = MediaQuery.paddingOf(context).top;
     return Container(
       width: double.infinity,
       padding: EdgeInsets.fromLTRB(10, topPadding + 8, 16, 14),
       decoration: BoxDecoration(
-        color: _p.surface,
+        color: isDark ? const Color(0xFF18191F) : _p.surface,
         borderRadius: const BorderRadius.vertical(bottom: Radius.circular(24)),
-        border: Border(bottom: BorderSide(color: _p.border, width: 1)),
-        boxShadow: [
-          BoxShadow(
-            color: _p.inkPrimary.withValues(alpha: 0.045),
-            blurRadius: 14,
-            offset: const Offset(0, 4),
+        border: Border(
+          bottom: BorderSide(
+            color: isDark ? const Color(0xFF262832) : _p.border,
+            width: 1,
           ),
-        ],
+        ),
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: _p.inkPrimary.withValues(alpha: 0.045),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+              ],
       ),
       child: Row(
         children: [
@@ -290,7 +297,10 @@ class _ResultScreenState extends State<ResultScreen>
               HapticFeedback.selectionClick();
               Navigator.maybePop(context);
             },
-            icon: Icon(Icons.arrow_back_rounded, color: _p.inkPrimary),
+            icon: Icon(
+              Icons.arrow_back_rounded,
+              color: isDark ? Colors.white : _p.inkPrimary,
+            ),
             tooltip: 'Back',
           ),
           const SizedBox(width: 2),
@@ -304,7 +314,7 @@ class _ResultScreenState extends State<ResultScreen>
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: _p.inkPrimary,
+                    color: isDark ? Colors.white : _p.inkPrimary,
                     fontSize: 20,
                     fontWeight: FontWeight.w800,
                     letterSpacing: -0.3,
@@ -316,7 +326,9 @@ class _ResultScreenState extends State<ResultScreen>
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: _p.inkSecondary,
+                    color: isDark
+                        ? const Color(0xFF9A9CA8)
+                        : _p.inkSecondary,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w500,
                   ),
@@ -332,36 +344,41 @@ class _ResultScreenState extends State<ResultScreen>
   bool get _hasQualityWarning =>
       widget.qualityWarning != null && widget.qualityWarning!.trim().isNotEmpty;
 
-  Widget _buildQualityWarningBanner() {
+  Widget _buildQualityWarningBanner(bool isDark) {
     if (!_hasQualityWarning) return const SizedBox.shrink();
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: const Color(0xFFFDF6E7),
+        color: isDark ? const Color(0xFF2B2114) : const Color(0xFFFDF6E7),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE7D3A8)),
+        border: Border.all(
+          color: isDark ? const Color(0xFF5A411F) : const Color(0xFFE7D3A8),
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Padding(
-            padding: EdgeInsets.only(top: 1),
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
             child: Icon(
               Icons.photo_camera_outlined,
               size: 16,
-              color: Color(0xFF9A6A1F),
+              color:
+                  isDark ? const Color(0xFFF5B041) : const Color(0xFF9A6A1F),
             ),
           ),
           const SizedBox(width: 9),
           Expanded(
             child: Text(
               widget.qualityWarning!.trim(),
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 12.5,
                 height: 1.35,
                 fontWeight: FontWeight.w600,
-                color: Color(0xFF5D4316),
+                color: isDark
+                    ? const Color(0xFFFDE68A)
+                    : const Color(0xFF5D4316),
               ),
             ),
           ),
@@ -370,14 +387,16 @@ class _ResultScreenState extends State<ResultScreen>
     );
   }
 
-  Widget _buildResearchNotice() {
+  Widget _buildResearchNotice(bool isDark) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
       decoration: BoxDecoration(
-        color: _researchBannerBg,
+        color: isDark ? const Color(0xFF1A1C24) : _researchBannerBg,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _p.border),
+        border: Border.all(
+          color: isDark ? const Color(0xFF2B2E3B) : _p.border,
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -387,7 +406,7 @@ class _ResultScreenState extends State<ResultScreen>
             child: Icon(
               Icons.science_outlined,
               size: 14,
-              color: _p.accentDeep,
+              color: isDark ? const Color(0xFF9A9CA8) : _p.accentDeep,
             ),
           ),
           const SizedBox(width: 7),
@@ -398,7 +417,7 @@ class _ResultScreenState extends State<ResultScreen>
                 fontSize: 11.5,
                 height: 1.3,
                 fontWeight: FontWeight.w500,
-                color: _p.inkSecondary,
+                color: isDark ? const Color(0xFF9A9CA8) : _p.inkSecondary,
               ),
             ),
           ),
@@ -411,6 +430,7 @@ class _ResultScreenState extends State<ResultScreen>
     _VerdictStyle verdict,
     String displayName,
     String plainLabel,
+    bool isDark,
   ) {
     final conf = widget.confidence.clamp(0.0, 1.0);
     final metaParts = <String>[
@@ -427,16 +447,20 @@ class _ResultScreenState extends State<ResultScreen>
         width: double.infinity,
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: _p.border),
-          boxShadow: [
-            BoxShadow(
-              color: _p.inkPrimary.withValues(alpha: 0.04),
-              blurRadius: 14,
-              offset: const Offset(0, 5),
-            ),
-          ],
+          color: isDark ? const Color(0xFF1E2029) : Colors.white,
+          borderRadius: BorderRadius.circular(isDark ? 18 : 24),
+          border: Border.all(
+            color: isDark ? const Color(0xFF2B2E3B) : _p.border,
+          ),
+          boxShadow: isDark
+              ? null
+              : [
+                  BoxShadow(
+                    color: _p.inkPrimary.withValues(alpha: 0.04),
+                    blurRadius: 14,
+                    offset: const Offset(0, 5),
+                  ),
+                ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -480,10 +504,10 @@ class _ResultScreenState extends State<ResultScreen>
                       const SizedBox(height: 6),
                       Text(
                         displayName,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.w800,
-                          color: _titleInk,
+                          color: isDark ? Colors.white : _titleInk,
                           letterSpacing: -0.4,
                           height: 1.15,
                         ),
@@ -491,10 +515,12 @@ class _ResultScreenState extends State<ResultScreen>
                       const SizedBox(height: 4),
                       Text(
                         plainLabel,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w500,
-                          color: _subtitleInk,
+                          color: isDark
+                              ? const Color(0xFF9A9CA8)
+                              : _subtitleInk,
                           height: 1.3,
                         ),
                       ),
@@ -520,7 +546,8 @@ class _ResultScreenState extends State<ResultScreen>
                         painter: _ConfidenceRingPainter(
                           progress: animatedValue,
                           accentColor: verdict.accent,
-                          trackColor: _ringTrack,
+                          trackColor:
+                              isDark ? const Color(0xFF2A2D3A) : _ringTrack,
                         ),
                         child: Center(
                           child: Padding(
@@ -532,24 +559,26 @@ class _ResultScreenState extends State<ResultScreen>
                                 children: [
                                   Text(
                                     '${(animatedValue * 100).toStringAsFixed(1)}%',
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 17,
                                       height: 1.05,
                                       fontWeight: FontWeight.w800,
-                                      color: _titleInk,
+                                      color: isDark ? Colors.white : _titleInk,
                                       letterSpacing: -0.3,
-                                      fontFeatures: [
+                                      fontFeatures: const [
                                         FontFeature.tabularFigures(),
                                       ],
                                     ),
                                   ),
                                   const SizedBox(height: 3),
-                                  const Text(
+                                  Text(
                                     'CONFIDENCE',
                                     style: TextStyle(
                                       fontSize: 8.5,
                                       fontWeight: FontWeight.w600,
-                                      color: _metaInk,
+                                      color: isDark
+                                          ? const Color(0xFF8C8F9E)
+                                          : _metaInk,
                                       letterSpacing: 0.5,
                                     ),
                                   ),
@@ -571,23 +600,23 @@ class _ResultScreenState extends State<ResultScreen>
                 height: 1,
                 width: double.infinity,
                 margin: const EdgeInsets.symmetric(vertical: 14),
-                color: _subtleDivider,
+                color: isDark ? const Color(0xFF272A36) : _subtleDivider,
               ),
               Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.person_outline_rounded,
                     size: 14,
-                    color: _metaInk,
+                    color: isDark ? const Color(0xFFA8AAB8) : _metaInk,
                   ),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       metaParts.join('  ·  '),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w500,
-                        color: _metaInk,
+                        color: isDark ? const Color(0xFFA8AAB8) : _metaInk,
                       ),
                     ),
                   ),
@@ -613,11 +642,12 @@ class _ResultScreenState extends State<ResultScreen>
                   Expanded(
                     child: Text(
                       '${verdict.recommendation} Informational only — not a medical diagnosis.',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13,
                         height: 1.4,
                         fontWeight: FontWeight.w500,
-                        color: _guidanceInk,
+                        color:
+                            isDark ? const Color(0xFFDCE0EA) : _guidanceInk,
                       ),
                     ),
                   ),
@@ -673,7 +703,7 @@ class _ResultScreenState extends State<ResultScreen>
     );
   }
 
-  Widget _buildModePill(_GradCamViewMode mode, String label) {
+  Widget _buildModePill(_GradCamViewMode mode, String label, bool isDark) {
     final selected = _viewMode == mode;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -688,18 +718,28 @@ class _ResultScreenState extends State<ResultScreen>
         curve: Curves.easeOutCubic,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          color: selected ? _deepForest : _p.surface,
+          color: isDark
+              ? (selected ? const Color(0xFF1E844E) : const Color(0xFF131419))
+              : (selected ? _deepForest : _p.surface),
           borderRadius: BorderRadius.circular(99),
           border: Border.all(
-            color: selected ? _deepForest : _p.border,
+            color: isDark
+                ? (selected
+                    ? const Color(0xFF1E844E)
+                    : const Color(0xFF2B2E3B))
+                : (selected ? _deepForest : _p.border),
           ),
         ),
         child: Text(
           label,
           style: TextStyle(
             fontSize: 11.5,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? _p.surface : _p.inkSecondary,
+            fontWeight: selected
+                ? (isDark ? FontWeight.w600 : FontWeight.w700)
+                : FontWeight.w500,
+            color: isDark
+                ? (selected ? Colors.white : const Color(0xFFC8CAD6))
+                : (selected ? _p.surface : _p.inkSecondary),
           ),
         ),
       ),
@@ -710,22 +750,22 @@ class _ResultScreenState extends State<ResultScreen>
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: _deepForest.withValues(alpha: 0.72),
+        color: const Color(0xB3121215),
         borderRadius: BorderRadius.circular(99),
       ),
       child: Text(
         text,
-        style: TextStyle(
+        style: const TextStyle(
           fontSize: 10.5,
           fontWeight: FontWeight.w600,
-          color: _p.surface,
+          color: Colors.white,
           letterSpacing: 0.2,
         ),
       ),
     );
   }
 
-  Widget _buildSplitComparator(double fraction) {
+  Widget _buildSplitComparator(double fraction, bool isDark) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -799,12 +839,12 @@ class _ResultScreenState extends State<ResultScreen>
                       color: Colors.white,
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: _p.border,
+                        color: isDark ? const Color(0xFF2E3140) : _p.border,
                         width: 1,
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.22),
+                          color: Colors.black.withValues(alpha: 0.25),
                           blurRadius: 10,
                           offset: const Offset(0, 3),
                         ),
@@ -813,7 +853,7 @@ class _ResultScreenState extends State<ResultScreen>
                     child: Icon(
                       Icons.swap_horiz_rounded,
                       size: 19,
-                      color: _deepForest,
+                      color: isDark ? const Color(0xFF121215) : _deepForest,
                     ),
                   ),
                 ),
@@ -825,7 +865,7 @@ class _ResultScreenState extends State<ResultScreen>
     );
   }
 
-  Widget _buildGradCamCard() {
+  Widget _buildGradCamCard(bool isDark) {
     Widget visual;
     if (_hasOriginal && _viewMode == _GradCamViewMode.split) {
       visual = AnimatedBuilder(
@@ -836,7 +876,7 @@ class _ResultScreenState extends State<ResultScreen>
                   _nudgeController.isAnimating)
               ? _nudgeAnimation.value
               : _splitFraction;
-          return _buildSplitComparator(activeFraction);
+          return _buildSplitComparator(activeFraction, isDark);
         },
       );
     } else if (_hasOriginal && _viewMode == _GradCamViewMode.original) {
@@ -880,24 +920,24 @@ class _ResultScreenState extends State<ResultScreen>
                       vertical: 5,
                     ),
                     decoration: BoxDecoration(
-                      color: _deepForest.withValues(alpha: 0.78),
+                      color: const Color(0xB3121215),
                       borderRadius: BorderRadius.circular(99),
                     ),
-                    child: Row(
+                    child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
                           Icons.zoom_in_rounded,
                           size: 13,
-                          color: _p.surface,
+                          color: Colors.white,
                         ),
-                        const SizedBox(width: 4),
+                        SizedBox(width: 4),
                         Text(
                           'Tap to zoom',
                           style: TextStyle(
                             fontSize: 10.5,
                             fontWeight: FontWeight.w600,
-                            color: _p.surface,
+                            color: Colors.white,
                           ),
                         ),
                       ],
@@ -916,16 +956,20 @@ class _ResultScreenState extends State<ResultScreen>
         width: double.infinity,
         padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: _p.border),
-          boxShadow: [
-            BoxShadow(
-              color: _p.inkPrimary.withValues(alpha: 0.04),
-              blurRadius: 14,
-              offset: const Offset(0, 5),
-            ),
-          ],
+          color: isDark ? const Color(0xFF1E2029) : Colors.white,
+          borderRadius: BorderRadius.circular(isDark ? 18 : 24),
+          border: Border.all(
+            color: isDark ? const Color(0xFF2B2E3B) : _p.border,
+          ),
+          boxShadow: isDark
+              ? null
+              : [
+                  BoxShadow(
+                    color: _p.inkPrimary.withValues(alpha: 0.04),
+                    blurRadius: 14,
+                    offset: const Offset(0, 5),
+                  ),
+                ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -941,7 +985,7 @@ class _ResultScreenState extends State<ResultScreen>
                   style: TextStyle(
                     fontSize: 15.5,
                     fontWeight: FontWeight.w800,
-                    color: _p.inkPrimary,
+                    color: isDark ? Colors.white : _p.inkPrimary,
                     letterSpacing: -0.2,
                   ),
                 ),
@@ -950,16 +994,30 @@ class _ResultScreenState extends State<ResultScreen>
                     spacing: 6,
                     runSpacing: 6,
                     children: [
-                      _buildModePill(_GradCamViewMode.split, 'Split'),
-                      _buildModePill(_GradCamViewMode.heatmap, 'Heatmap'),
-                      _buildModePill(_GradCamViewMode.original, 'Original'),
+                      _buildModePill(_GradCamViewMode.split, 'Split', isDark),
+                      _buildModePill(
+                        _GradCamViewMode.heatmap,
+                        'Heatmap',
+                        isDark,
+                      ),
+                      _buildModePill(
+                        _GradCamViewMode.original,
+                        'Original',
+                        isDark,
+                      ),
                     ],
                   ),
               ],
             ),
             const SizedBox(height: 14),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(18),
+            Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                border: isDark
+                    ? Border.all(color: const Color(0xFF2E3140), width: 1)
+                    : null,
+              ),
+              clipBehavior: Clip.antiAlias,
               child: RepaintBoundary(child: visual),
             ),
             const SizedBox(height: 14),
@@ -988,7 +1046,7 @@ class _ResultScreenState extends State<ResultScreen>
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w600,
-                    color: _p.inkMuted,
+                    color: isDark ? const Color(0xFF8C8F9E) : _p.inkMuted,
                   ),
                 ),
                 Text(
@@ -996,7 +1054,8 @@ class _ResultScreenState extends State<ResultScreen>
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w600,
-                    color: _p.inkSecondary,
+                    color:
+                        isDark ? const Color(0xFF8C8F9E) : _p.inkSecondary,
                   ),
                 ),
               ],
@@ -1009,7 +1068,7 @@ class _ResultScreenState extends State<ResultScreen>
                   fontSize: 11.5,
                   height: 1.3,
                   fontWeight: FontWeight.w500,
-                  color: _p.inkMuted,
+                  color: isDark ? const Color(0xFF8C8F9E) : _p.inkMuted,
                 ),
               ),
             ],
@@ -1019,9 +1078,9 @@ class _ResultScreenState extends State<ResultScreen>
     );
   }
 
-  void _openAiChat(String displayName) {
+  void _openAiChat(String displayName, bool isDark) {
     final key = widget.prediction.toLowerCase();
-    final verdict = _resolveVerdict();
+    final verdict = _resolveVerdict(isDark);
     final plainLabel = _kClassPlainLabels[key];
     final Map<String, dynamic> skinContext = {
       'predicted_class': widget.prediction,
@@ -1059,18 +1118,25 @@ class _ResultScreenState extends State<ResultScreen>
     }
   }
 
-  Widget _buildBottomActionBar(String displayName) {
+  Widget _buildBottomActionBar(String displayName, bool isDark) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: _p.border, width: 1)),
-        boxShadow: [
-          BoxShadow(
-            color: _p.inkPrimary.withValues(alpha: 0.05),
-            blurRadius: 14,
-            offset: const Offset(0, -4),
+        color: isDark ? const Color(0xFF18191F) : Colors.white,
+        border: Border(
+          top: BorderSide(
+            color: isDark ? const Color(0xFF262832) : _p.border,
+            width: 1,
           ),
-        ],
+        ),
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: _p.inkPrimary.withValues(alpha: 0.05),
+                  blurRadius: 14,
+                  offset: const Offset(0, -4),
+                ),
+              ],
       ),
       child: SafeArea(
         top: false,
@@ -1089,21 +1155,27 @@ class _ResultScreenState extends State<ResultScreen>
                     height: 50,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: isDark ? const Color(0xFF262936) : Colors.white,
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
-                        color: _outlineBorder,
+                        color: isDark
+                            ? const Color(0xFF35394A)
+                            : _outlineBorder,
                         width: 1.2,
                       ),
                     ),
-                    child: const Text(
+                    child: Text(
                       'Done',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                        color: _deepForest,
+                        fontWeight: isDark
+                            ? FontWeight.w600
+                            : FontWeight.w700,
+                        color: isDark
+                            ? const Color(0xFFE6E8F0)
+                            : _deepForest,
                       ),
                     ),
                   ),
@@ -1115,31 +1187,40 @@ class _ResultScreenState extends State<ResultScreen>
                 child: SquishyCard(
                   pressedScale: 0.97,
                   lightHaptic: true,
-                  onTap: () => _openAiChat(displayName),
+                  onTap: () => _openAiChat(displayName, isDark),
                   child: Container(
                     height: 50,
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
-                      color: _deepForest,
+                      color: isDark ? null : _deepForest,
+                      gradient: isDark
+                          ? const LinearGradient(
+                              colors: [Color(0xFF1E844E), Color(0xFF16693D)],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            )
+                          : null,
                       borderRadius: BorderRadius.circular(14),
-                      boxShadow: [
-                        BoxShadow(
-                          color: _deepForest.withValues(alpha: 0.16),
-                          blurRadius: 12,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
+                      boxShadow: isDark
+                          ? null
+                          : [
+                              BoxShadow(
+                                color: _deepForest.withValues(alpha: 0.16),
+                                blurRadius: 12,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
                     ),
-                    child: const Row(
+                    child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(
+                        const Icon(
                           Icons.chat_bubble_outline_rounded,
                           size: 17,
                           color: Colors.white,
                         ),
-                        SizedBox(width: 8),
+                        const SizedBox(width: 8),
                         Flexible(
                           child: Text(
                             'Ask AI about result',
@@ -1147,7 +1228,9 @@ class _ResultScreenState extends State<ResultScreen>
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 14.5,
-                              fontWeight: FontWeight.w700,
+                              fontWeight: isDark
+                                  ? FontWeight.w600
+                                  : FontWeight.w700,
                               color: Colors.white,
                             ),
                           ),
@@ -1166,23 +1249,24 @@ class _ResultScreenState extends State<ResultScreen>
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final key = widget.prediction.toLowerCase();
     final displayName = _kClassNames[key] ?? widget.prediction.toUpperCase();
     final plainLabel = _kClassPlainLabels[key] ??
         'Predicted skin pattern — consult a dermatologist for evaluation.';
-    final verdict = _resolveVerdict();
+    final verdict = _resolveVerdict(isDark);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: const SystemUiOverlayStyle(
+      value: SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.dark,
-        statusBarBrightness: Brightness.light,
+        statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+        statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
       ),
       child: Scaffold(
-        backgroundColor: _p.canvas,
+        backgroundColor: isDark ? const Color(0xFF121215) : _p.canvas,
         body: Column(
           children: [
-            _buildHeader(context),
+            _buildHeader(context, isDark),
             Expanded(
               child: SingleChildScrollView(
                 physics: const BouncingScrollPhysics(
@@ -1194,32 +1278,37 @@ class _ResultScreenState extends State<ResultScreen>
                   children: [
                     _buildStaggeredBlock(
                       index: 0,
-                      child: _buildResearchNotice(),
+                      child: _buildResearchNotice(isDark),
                     ),
                     if (_hasQualityWarning) ...[
                       const SizedBox(height: 12),
                       _buildStaggeredBlock(
                         index: 1,
-                        child: _buildQualityWarningBanner(),
+                        child: _buildQualityWarningBanner(isDark),
                       ),
                     ],
                     const SizedBox(height: 14),
                     _buildStaggeredBlock(
                       index: _hasQualityWarning ? 2 : 1,
-                      child: _buildHeroCard(verdict, displayName, plainLabel),
+                      child: _buildHeroCard(
+                        verdict,
+                        displayName,
+                        plainLabel,
+                        isDark,
+                      ),
                     ),
                     if (_hasHeatmap) ...[
                       const SizedBox(height: 14),
                       _buildStaggeredBlock(
                         index: _hasQualityWarning ? 3 : 2,
-                        child: _buildGradCamCard(),
+                        child: _buildGradCamCard(isDark),
                       ),
                     ],
                   ],
                 ),
               ),
             ),
-            _buildBottomActionBar(displayName),
+            _buildBottomActionBar(displayName, isDark),
           ],
         ),
       ),
