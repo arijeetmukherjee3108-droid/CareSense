@@ -310,10 +310,18 @@ void main() {
     CareSenseToast.showBanner(
       savedCtx,
       message: 'Notifications paused',
-      actionLabel: 'Fix',
+      actionLabel: 'Enable',
+      dismissOnAction: false,
+      onAction: () => fixed = true,
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 220));
+    // Tapping Enable with dismissOnAction=false keeps banner visible until resolved.
+    fixed = false;
+    await tester.tap(find.text('Enable'));
+    await tester.pumpAndSettle();
+    expect(fixed, isTrue);
+    expect(find.text('Notifications paused'), findsOneWidget);
     await tester.drag(find.text('Notifications paused'), const Offset(180, 0));
     await tester.pumpAndSettle();
     expect(find.text('Notifications paused'), findsNothing);

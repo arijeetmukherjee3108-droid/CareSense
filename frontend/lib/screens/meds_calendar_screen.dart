@@ -64,6 +64,7 @@ class MedsCalendarScreen extends StatefulWidget {
   final GlobalKey? medsEmptyAddPrescriptionKey;
   final GlobalKey? medsPopulatedAddPrescriptionKey;
   final GlobalKey? scheduleCardKey;
+  final ScrollController? scrollController;
 
   const MedsCalendarScreen({
     super.key,
@@ -75,6 +76,7 @@ class MedsCalendarScreen extends StatefulWidget {
     this.medsEmptyAddPrescriptionKey,
     this.medsPopulatedAddPrescriptionKey,
     this.scheduleCardKey,
+    this.scrollController,
   });
 
   @override
@@ -161,7 +163,9 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
       _isDarkOf(ctx) ? _medsDark : HomePalette.sageWellness;
 
   HomePalette get _p => _paletteOf(context);
-  final ScrollController _scrollController = ScrollController();
+  ScrollController? _ownedScrollController;
+  ScrollController get _scrollController =>
+      widget.scrollController ?? (_ownedScrollController ??= ScrollController());
 
   DateTime get _now => (widget.nowOverride ?? DateTime.now()).toLocal();
 
@@ -229,7 +233,7 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
     UserStorage.accountChangedTick.removeListener(_onAccountChanged);
     _highlightClearTimer?.cancel();
     _scrollController.removeListener(_onScroll);
-    _scrollController.dispose();
+    _ownedScrollController?.dispose();
     SyncService.syncCompletedTick.removeListener(_onSyncCompleted);
     DoseLogService.changesTick.removeListener(_onSyncCompleted);
     WidgetsBinding.instance.removeObserver(this);
@@ -319,6 +323,9 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _loadData();
+      unawaited(
+        NotificationService().recheckPermissionAndReschedule(_allMeds),
+      );
     }
   }
 
@@ -937,24 +944,14 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
     try {
       await NotificationService().scheduleMedicationReminders(_allMeds);
     } catch (_) {
-      if (mounted) {
-        CareSenseToast.showBanner(
-          context,
-          message: "Reminder couldn't be set",
-          actionLabel: 'Fix',
-          onAction: () {
-            unawaited(
-              NotificationService().scheduleMedicationReminders(_allMeds),
-            );
-          },
-        );
-      }
+      NotificationService.permissionWarningNotifier.value = true;
     }
 
     unawaited(
       SyncService.saveUserProfile({
         'morning_dose_time': updated['morning']!,
         'afternoon_dose_time': updated['afternoon']!,
+        'evening_dose_time': updated['evening']!,
         'night_dose_time': updated['night']!,
       }),
     );
@@ -2944,6 +2941,29 @@ class _MedsCalendarScreenState extends State<MedsCalendarScreen>
         body: Column(
           children: [
             _buildHeader(context),
+            ValueListenableBuilder<bool>(
+              valueListenable: NotificationService.permissionWarningNotifier,
+              builder: (_, showWarning, _) {
+                if (!showWarning) return const SizedBox.shrink();
+                return CareSenseNotificationBanner(
+                  margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  title: 'Notifications paused',
+                  subtitle: "Enable reminders so you don't miss doses",
+                  actionLabel: 'Enable',
+                  onAction: () => unawaited(() async {
+                    final enabled = await NotificationService()
+                        .requestOrOpenNotificationSettings();
+                    if (enabled) {
+                      await NotificationService().scheduleMedicationReminders(
+                        _allMeds,
+                        promptIfDenied: false,
+                      );
+                    }
+                  }()),
+                  onDismiss: NotificationService.dismissPermissionWarning,
+                );
+              },
+            ),
             Expanded(
               child: RefreshIndicator(
                 color: _p.accent,

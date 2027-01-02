@@ -117,3 +117,21 @@ def sync_dose_logs(
 
     db.commit()
     return {"synced_ids": synced_ids}
+
+
+@router.delete("/dose-logs/{log_id}")
+def delete_dose_log(
+    log_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    row = (
+        db.query(DoseLogDB)
+        .filter(DoseLogDB.id == log_id, DoseLogDB.user_id == current_user.uid)
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Dose log not found.")
+    db.delete(row)
+    db.commit()
+    return {"status": "deleted", "id": log_id}

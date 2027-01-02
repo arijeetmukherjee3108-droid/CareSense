@@ -112,6 +112,15 @@ void main() {
       const Color(0xFF121215),
     );
 
+    // 2b. Activating a brand-new account keeps device Dark Mode untouched (no white flash)
+    await UserStorage.activateUser(prefs, uid: 'brand_new_uid');
+    expect(themeNotifier.value, ThemeMode.dark);
+    expect(prefs.getBool('is_dark_mode'), isTrue);
+    expect(
+      tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+      const Color(0xFF121215),
+    );
+
     // 3. Dark Mode OFF + Sign Out -> LoginScreen renders in Light Mode
     await prefs.setBool('is_dark_mode', false);
     await prefs.setBool(UserStorage.key('is_dark_mode'), false);

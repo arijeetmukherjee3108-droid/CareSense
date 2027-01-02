@@ -469,42 +469,37 @@ class SyncService {
   }
 
   /// Loads cached profile fields for the active [uid] (strictly namespaced).
+  /// Falls back to individual `UserStorage` keys when snapshot fields are empty.
   static Future<Map<String, dynamic>> loadLocalProfile({String? uid}) async {
     final prefs = await SharedPreferences.getInstance();
     final effectiveUid = uid ?? currentUidOrNull;
 
-    final cachedJson = prefs.getString(profileCacheKey(effectiveUid));
-    if (cachedJson != null && cachedJson.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(cachedJson);
-        if (decoded is Map<String, dynamic>) {
-          return decoded;
-        }
-      } catch (_) {}
-    }
-
+    final rawDob = prefs.getString(UserStorage.key('user_dob', uid: effectiveUid));
+    final rawSex = prefs.getString(UserStorage.key('user_sex', uid: effectiveUid));
+    final rawBlood = prefs.getString(
+      UserStorage.key('user_blood_group', uid: effectiveUid),
+    );
+    final rawPhone =
+        prefs.getString(UserStorage.key('user_phone', uid: effectiveUid));
+    final keyAllergies = _decodeStringList(
+      prefs.getString(UserStorage.key('user_drug_allergies', uid: effectiveUid)),
+    );
+    final keyConditions = _decodeStringList(
+      prefs.getString(
+        UserStorage.key('user_health_conditions', uid: effectiveUid),
+      ),
+    );
     final bool completed = prefs.getBool(profileCompletedKey(effectiveUid)) ??
         prefs.getBool(UserStorage.key('is_onboarded', uid: effectiveUid)) ??
         false;
 
-    return {
-      'date_of_birth':
-          prefs.getString(UserStorage.key('user_dob', uid: effectiveUid)),
-      'biological_sex':
-          prefs.getString(UserStorage.key('user_sex', uid: effectiveUid)),
-      'blood_group': prefs.getString(
-        UserStorage.key('user_blood_group', uid: effectiveUid),
-      ),
-      'phone_number':
-          prefs.getString(UserStorage.key('user_phone', uid: effectiveUid)),
-      'drug_allergies': _decodeStringList(
-        prefs.getString(UserStorage.key('user_drug_allergies', uid: effectiveUid)),
-      ),
-      'health_conditions': _decodeStringList(
-        prefs.getString(
-          UserStorage.key('user_health_conditions', uid: effectiveUid),
-        ),
-      ),
+    final fallback = <String, dynamic>{
+      'date_of_birth': rawDob,
+      'biological_sex': rawSex,
+      'blood_group': rawBlood,
+      'phone_number': rawPhone,
+      'drug_allergies': keyAllergies,
+      'health_conditions': keyConditions,
       'morning_dose_time': prefs.getString(
             UserStorage.key('morning_dose_time', uid: effectiveUid),
           ) ??
@@ -513,12 +508,61 @@ class SyncService {
             UserStorage.key('afternoon_dose_time', uid: effectiveUid),
           ) ??
           '13:30',
+      'evening_dose_time': prefs.getString(
+            UserStorage.key('evening_dose_time', uid: effectiveUid),
+          ) ??
+          '18:00',
       'night_dose_time': prefs.getString(
             UserStorage.key('night_dose_time', uid: effectiveUid),
           ) ??
           '21:00',
       'profile_completed': completed,
     };
+
+    final cachedJson = prefs.getString(profileCacheKey(effectiveUid));
+    if (cachedJson != null && cachedJson.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(cachedJson);
+        if (decoded is Map<String, dynamic>) {
+          final snapAllergies = decoded['drug_allergies'] is List
+              ? (decoded['drug_allergies'] as List)
+                  .map((e) => e.toString().trim())
+                  .where((e) => e.isNotEmpty)
+                  .toList()
+              : <String>[];
+          final snapConditions = decoded['health_conditions'] is List
+              ? (decoded['health_conditions'] as List)
+                  .map((e) => e.toString().trim())
+                  .where((e) => e.isNotEmpty)
+                  .toList()
+              : <String>[];
+
+          return {
+            ...fallback,
+            ...decoded,
+            'date_of_birth':
+                (decoded['date_of_birth']?.toString().isNotEmpty == true)
+                    ? decoded['date_of_birth']
+                    : rawDob,
+            'biological_sex':
+                (decoded['biological_sex']?.toString().isNotEmpty == true)
+                    ? decoded['biological_sex']
+                    : rawSex,
+            'blood_group':
+                (decoded['blood_group']?.toString().isNotEmpty == true)
+                    ? decoded['blood_group']
+                    : rawBlood,
+            'phone_number': decoded['phone_number'] ?? rawPhone,
+            'drug_allergies':
+                snapAllergies.isNotEmpty ? snapAllergies : keyAllergies,
+            'health_conditions':
+                snapConditions.isNotEmpty ? snapConditions : keyConditions,
+          };
+        }
+      } catch (_) {}
+    }
+
+    return fallback;
   }
 
   static Future<void> saveLocalProfile({
@@ -531,8 +575,10 @@ class SyncService {
     List<String>? healthConditions,
     String morningDoseTime = '08:00',
     String afternoonDoseTime = '13:30',
+    String eveningDoseTime = '18:00',
     String nightDoseTime = '21:00',
     bool profileCompleted = true,
+    bool preserveExistingWhenEmpty = false,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     final effectiveUid = uid ?? currentUidOrNull;
@@ -556,11 +602,21 @@ class SyncService {
     if (phoneNumber != null) {
       await prefs.setString(phoneKey, phoneNumber);
     }
+    List<String>? resolvedAllergies = drugAllergies;
     if (drugAllergies != null) {
-      await prefs.setString(allergyKey, jsonEncode(drugAllergies));
+      if (preserveExistingWhenEmpty && drugAllergies.isEmpty) {
+        final existingA = _decodeStringList(prefs.getString(allergyKey));
+        if (existingA.isNotEmpty) resolvedAllergies = existingA;
+      }
+      await prefs.setString(allergyKey, jsonEncode(resolvedAllergies));
     }
+    List<String>? resolvedConditions = healthConditions;
     if (healthConditions != null) {
-      await prefs.setString(condKey, jsonEncode(healthConditions));
+      if (preserveExistingWhenEmpty && healthConditions.isEmpty) {
+        final existingC = _decodeStringList(prefs.getString(condKey));
+        if (existingC.isNotEmpty) resolvedConditions = existingC;
+      }
+      await prefs.setString(condKey, jsonEncode(resolvedConditions));
     }
     await prefs.setString(
       UserStorage.key('morning_dose_time', uid: effectiveUid),
@@ -569,6 +625,10 @@ class SyncService {
     await prefs.setString(
       UserStorage.key('afternoon_dose_time', uid: effectiveUid),
       afternoonDoseTime,
+    );
+    await prefs.setString(
+      UserStorage.key('evening_dose_time', uid: effectiveUid),
+      eveningDoseTime,
     );
     await prefs.setString(
       UserStorage.key('night_dose_time', uid: effectiveUid),
@@ -588,11 +648,12 @@ class SyncService {
       'blood_group': bloodGroup ?? prefs.getString(bgKey),
       'phone_number': phoneNumber ?? prefs.getString(phoneKey),
       'drug_allergies':
-          drugAllergies ?? _decodeStringList(prefs.getString(allergyKey)),
+          resolvedAllergies ?? _decodeStringList(prefs.getString(allergyKey)),
       'health_conditions':
-          healthConditions ?? _decodeStringList(prefs.getString(condKey)),
+          resolvedConditions ?? _decodeStringList(prefs.getString(condKey)),
       'morning_dose_time': morningDoseTime,
       'afternoon_dose_time': afternoonDoseTime,
+      'evening_dose_time': eveningDoseTime,
       'night_dose_time': nightDoseTime,
       'profile_completed': profileCompleted,
     };
@@ -613,14 +674,39 @@ class SyncService {
         final decoded = jsonDecode(resp.body);
         if (decoded is Map<String, dynamic>) {
           final uid = decoded['uid']?.toString() ?? currentUidOrNull;
-          final prefs = await SharedPreferences.getInstance();
-          if (decoded['profile_completed'] == true) {
-            await prefs.setBool(
-              UserStorage.key('is_onboarded', uid: uid),
-              true,
-            );
-            await prefs.setBool(profileCompletedKey(uid), true);
-          }
+          final bool completed = decoded['profile_completed'] == true;
+          final List<String>? allergies = payload.containsKey('drug_allergies')
+              ? ((decoded['drug_allergies'] is List)
+                  ? (decoded['drug_allergies'] as List)
+                      .map((e) => e.toString())
+                      .toList()
+                  : <String>[])
+              : null;
+          final List<String>? conditions =
+              payload.containsKey('health_conditions')
+                  ? ((decoded['health_conditions'] is List)
+                      ? (decoded['health_conditions'] as List)
+                          .map((e) => e.toString())
+                          .toList()
+                      : <String>[])
+                  : null;
+          await saveLocalProfile(
+            uid: uid,
+            dateOfBirth: decoded['date_of_birth']?.toString(),
+            biologicalSex: decoded['biological_sex']?.toString(),
+            bloodGroup: decoded['blood_group']?.toString(),
+            phoneNumber: decoded['phone_number']?.toString(),
+            drugAllergies: allergies,
+            healthConditions: conditions,
+            morningDoseTime:
+                decoded['morning_dose_time']?.toString() ?? '08:00',
+            afternoonDoseTime:
+                decoded['afternoon_dose_time']?.toString() ?? '13:30',
+            eveningDoseTime:
+                decoded['evening_dose_time']?.toString() ?? '18:00',
+            nightDoseTime: decoded['night_dose_time']?.toString() ?? '21:00',
+            profileCompleted: completed,
+          );
           return decoded;
         }
       } else if (resp != null) {
@@ -665,14 +751,44 @@ class SyncService {
                 decoded['morning_dose_time']?.toString() ?? '08:00',
             afternoonDoseTime:
                 decoded['afternoon_dose_time']?.toString() ?? '13:30',
+            eveningDoseTime:
+                decoded['evening_dose_time']?.toString() ?? '18:00',
             nightDoseTime: decoded['night_dose_time']?.toString() ?? '21:00',
             profileCompleted: completed,
+            preserveExistingWhenEmpty: true,
           );
           return decoded;
         }
       }
     } catch (e) {
       debugPrint('[Sync] fetchUserProfile skipped (offline/error): $e');
+    }
+    return null;
+  }
+
+  /// Lightweight unauthenticated check (`POST /auth/check-email`) used by
+  /// LoginScreen to distinguish non-existent emails, wrong passwords, and
+  /// Google-only accounts when Firebase Email Enumeration Protection is active.
+  /// Returns `null` if offline or the backend is unreachable.
+  static Future<Map<String, dynamic>?> checkEmailStatus(String email) async {
+    final cleaned = email.trim().toLowerCase();
+    if (cleaned.isEmpty || !cleaned.contains('@')) return null;
+    try {
+      final resp = await http
+          .post(
+            Uri.parse(ApiConstants.authCheckEmailEndpoint),
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({'email': cleaned}),
+          )
+          .timeout(const Duration(seconds: 4));
+      if (resp.statusCode == 200) {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map<String, dynamic>) {
+          return decoded;
+        }
+      }
+    } catch (e) {
+      debugPrint('[Auth] checkEmailStatus skipped: $e');
     }
     return null;
   }
@@ -806,6 +922,7 @@ class SyncService {
             'dosage': norm['dosage'],
             'schedule_type': norm['schedule_type'],
             'slot_doses': norm['slot_doses'],
+            'slot_times': norm['slot_times'],
             'meal_timing': norm['meal_timing'],
             'duration_days': norm['duration_days'],
             'start_date': norm['start_date'],
@@ -868,6 +985,40 @@ class SyncService {
         }
       }
 
+      // 3b. Flush queued offline dose log deletions (from Undo) before pulling
+      // GET /dose-logs so undone logs are never resurrected.
+      final pendingDelLogsKey = UserStorage.key('pending_deleted_dose_log_ids', uid: user.uid);
+      final rawDelLogs = prefs.getString(pendingDelLogsKey) ?? '[]';
+      final Set<String> pendingDelLogIds = {};
+      try {
+        final parsed = jsonDecode(rawDelLogs);
+        if (parsed is List) {
+          for (final id in parsed) {
+            pendingDelLogIds.add(id.toString());
+          }
+        }
+      } catch (_) {}
+      if (pendingDelLogIds.isNotEmpty) {
+        final flushedLogIds = <String>{};
+        for (final logId in pendingDelLogIds.toList()) {
+          final delResp = await _authorizedRequest(
+            method: 'DELETE',
+            url: '${ApiConstants.doseLogsEndpoint}/$logId',
+          );
+          if (delResp != null &&
+              (delResp.statusCode == 200 || delResp.statusCode == 404)) {
+            flushedLogIds.add(logId);
+          } else {
+            hadNetworkFailure = true;
+          }
+        }
+        pendingDelLogIds.removeAll(flushedLogIds);
+        await prefs.setString(
+          pendingDelLogsKey,
+          jsonEncode(pendingDelLogIds.toList()),
+        );
+      }
+
       // 4. Pull & merge cloud medications.
       List<dynamic> cloudMeds = [];
       final getMedsResp = await _authorizedRequest(
@@ -919,9 +1070,16 @@ class SyncService {
         await prefs.reload();
       } catch (_) {}
       final latestLocalLogs = await DoseLogService.getDoseLogs();
+      final filteredCloudLogs = pendingDelLogIds.isEmpty
+          ? cloudLogs
+          : cloudLogs
+              .where((item) =>
+                  item is! Map ||
+                  !pendingDelLogIds.contains(item['id']?.toString() ?? ''))
+              .toList();
       final mergedLogs = mergeDoseLogs(
         latestLocalLogs,
-        cloudLogs,
+        filteredCloudLogs,
         confirmedSyncedIds: confirmedSyncedIds,
       );
       await prefs.setString(DoseLogService.storageKey, jsonEncode(mergedLogs));
@@ -988,6 +1146,47 @@ class SyncService {
     } catch (e) {
       debugPrint('[Sync] Remote delete error for $trimmed: $e');
     }
+  }
+
+  /// Permanently cascade-deletes all server-side data for the authenticated user
+  /// via `DELETE /user`. Call ONLY after Firebase re-authentication succeeds.
+  static Future<void> deleteAccountOnServer() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      throw Exception('You must be signed in to delete your account.');
+    }
+
+    final resp = await _authorizedRequest(
+      method: 'DELETE',
+      url: ApiConstants.userAccountEndpoint,
+    );
+    if (resp == null) {
+      throw Exception('Could not authenticate request. Please sign in again.');
+    }
+    if (resp.statusCode != 200 && resp.statusCode != 204) {
+      String detail = 'HTTP ${resp.statusCode}';
+      try {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map && decoded['detail'] != null) {
+          detail = decoded['detail'].toString();
+        }
+      } catch (_) {}
+      throw Exception('Account deletion failed: $detail');
+    }
+  }
+
+  /// Cancels local reminders and wipes scoped `UserStorage` data for [uid]
+  /// while preserving device-level theme preference (`is_dark_mode`).
+  static Future<void> clearLocalAccountDataForDeletion(String uid) async {
+    try {
+      await NotificationService().cancelAllReminders();
+    } catch (e) {
+      debugPrint('[DeleteAccount] Failed to cancel local alarms: $e');
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await UserStorage.clearUserData(prefs, uid: uid);
+    await UserStorage.clearActiveSession(prefs);
+    resetInMemoryState();
   }
 
   /// Permanently deletes all user medications and dose logs from cloud AND device.

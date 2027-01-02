@@ -889,19 +889,42 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
       SyncService.syncCompletedTick.value++;
 
       try {
-        await NotificationService().scheduleMedicationReminders(existingMeds);
+        final scheduled =
+            await NotificationService().scheduleMedicationReminders(existingMeds);
+        if (!scheduled && mounted) {
+          CareSenseToast.showBanner(
+            context,
+            message: 'Notifications paused',
+            actionLabel: 'Enable',
+            dismissOnAction: false,
+            onAction: () => unawaited(() async {
+              final ok =
+                  await NotificationService().requestOrOpenNotificationSettings();
+              if (ok) {
+                await NotificationService()
+                    .scheduleMedicationReminders(existingMeds, promptIfDenied: false);
+                CareSenseToast.dismissBanner();
+              }
+            }()),
+          );
+        }
       } catch (e) {
         debugPrint('Notification scheduling failed: $e');
         if (mounted) {
           CareSenseToast.showBanner(
             context,
-            message: "Reminder couldn't be set",
-            actionLabel: 'Fix',
-            onAction: () {
-              unawaited(
-                NotificationService().scheduleMedicationReminders(existingMeds),
-              );
-            },
+            message: 'Notifications paused',
+            actionLabel: 'Enable',
+            dismissOnAction: false,
+            onAction: () => unawaited(() async {
+              final ok =
+                  await NotificationService().requestOrOpenNotificationSettings();
+              if (ok) {
+                await NotificationService()
+                    .scheduleMedicationReminders(existingMeds, promptIfDenied: false);
+                CareSenseToast.dismissBanner();
+              }
+            }()),
           );
         }
       }

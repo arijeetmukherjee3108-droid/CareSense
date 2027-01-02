@@ -432,6 +432,179 @@ class TestPhase4API(unittest.TestCase):
         self.assertEqual(me.json()["night_dose_time"], "21:30")
         self.assertTrue(me.json()["profile_completed"])
 
+    def test_evening_dose_time_and_med_slot_times_persist(self):
+        self._as_user("uid-times-1", "times@example.com")
+        prof = self.client.put(
+            "/users/profile",
+            json={
+                "morning_dose_time": "07:00",
+                "afternoon_dose_time": "12:30",
+                "evening_dose_time": "17:45",
+                "night_dose_time": "21:15",
+            },
+        )
+        self.assertEqual(prof.status_code, 200)
+        self.assertEqual(prof.json()["evening_dose_time"], "17:45")
+        me = self.client.get("/users/me")
+        self.assertEqual(me.json()["evening_dose_time"], "17:45")
+
+        sync_resp = self.client.post(
+            "/meds/sync",
+            json=[
+                {
+                    "id": "med-times-1",
+                    "name": "Vitamin D",
+                    "schedule_type": "daily",
+                    "slot_doses": {"evening": "1"},
+                    "slot_times": {
+                        "morning": "07:00",
+                        "afternoon": "12:30",
+                        "evening": "17:45",
+                        "night": "21:15",
+                    },
+                }
+            ],
+        )
+        self.assertEqual(sync_resp.status_code, 200)
+        meds = self.client.get("/meds").json()["medications"]
+        self.assertEqual(len(meds), 1)
+        self.assertEqual(meds[0]["slot_times"]["evening"], "17:45")
+
+    def test_delete_dose_log_is_user_scoped(self):
+        self._as_user("user_a", "a@example.com")
+        self.client.post(
+            "/dose-logs/sync",
+            json=[
+                {
+                    "id": "log-del-1",
+                    "medication_id": "med-1",
+                    "scheduled_for": "2027-01-02T08:00:00+05:30",
+                    "slot": "morning",
+                    "dose_amount": "1",
+                    "status": "taken",
+                    "logged_at": "2027-01-02T08:01:00+05:30",
+                }
+            ],
+        )
+        # Another user cannot delete user_a's dose log.
+        self._as_user("user_b", "b@example.com")
+        r_forbidden = self.client.delete("/dose-logs/log-del-1")
+        self.assertEqual(r_forbidden.status_code, 404)
+
+        # Owner can delete it cleanly.
+        self._as_user("user_a", "a@example.com")
+        r_del = self.client.delete("/dose-logs/log-del-1")
+        self.assertEqual(r_del.status_code, 200)
+        self.assertEqual(r_del.json()["status"], "deleted")
+        self.assertEqual(self.client.get("/dose-logs").json()["dose_logs"], [])
+
+    def test_auth_check_email_distinguishes_missing_password_and_google(self):
+        # Seed a password user and a Google user in UserDB.
+        self._as_user("uid-pw", "pw@example.com")
+        self.client.post(
+            "/users/sync",
+            json={"email": "pw@example.com", "auth_provider": "password"},
+        )
+        self._as_user("uid-google", "g@example.com")
+        self.client.post(
+            "/users/sync",
+            json={"email": "g@example.com", "auth_provider": "google.com"},
+        )
+
+        # Force DB-fallback path so unit tests don't hit live Firebase.
+        with patch("src.routers.user.is_auth_configured", return_value=False):
+            r_missing = self.client.post(
+                "/auth/check-email", json={"email": "nobody@example.com"}
+            )
+            self.assertEqual(r_missing.status_code, 200)
+            self.assertEqual(r_missing.json()["exists"], False)
+
+            r_pw = self.client.post(
+                "/auth/check-email", json={"email": "PW@EXAMPLE.COM"}
+            )
+            self.assertEqual(r_pw.status_code, 200)
+            self.assertTrue(r_pw.json()["exists"])
+            self.assertTrue(r_pw.json()["has_password"])
+            self.assertFalse(r_pw.json()["has_google"])
+
+            r_google = self.client.post(
+                "/auth/check-email", json={"email": "g@example.com"}
+            )
+            self.assertEqual(r_google.status_code, 200)
+            self.assertTrue(r_google.json()["exists"])
+            self.assertFalse(r_google.json()["has_password"])
+            self.assertTrue(r_google.json()["has_google"])
+
+            r_bad = self.client.post(
+                "/auth/check-email", json={"email": "not-an-email"}
+            )
+            self.assertEqual(r_bad.status_code, 400)
+
+    def test_delete_user_account_cascades_and_isolates_other_users(self):
+        # Unauthenticated DELETE /user must return 401
+        app.dependency_overrides.pop(get_current_user, None)
+        self.assertEqual(self.client.delete("/user").status_code, 401)
+
+        # Seed two users with profile, medications, and dose logs
+        self._as_user("del_user_a", "del_a@example.com")
+        self.client.post("/users/sync", json={"email": "del_a@example.com", "full_name": "User A"})
+        self.client.post(
+            "/meds/sync",
+            json=[{"id": "med-del-a", "name": "Med A", "schedule_type": "daily", "slot_doses": {"morning": "1"}}],
+        )
+        self.client.post(
+            "/dose-logs/sync",
+            json=[{
+                "id": "log-del-a",
+                "medication_id": "med-del-a",
+                "scheduled_for": "2027-01-02T08:00:00+05:30",
+                "slot": "morning",
+                "dose_amount": "1",
+                "status": "taken",
+                "logged_at": "2027-01-02T08:02:00+05:30",
+            }],
+        )
+
+        self._as_user("del_user_b", "del_b@example.com")
+        self.client.post("/users/sync", json={"email": "del_b@example.com", "full_name": "User B"})
+        self.client.post(
+            "/meds/sync",
+            json=[{"id": "med-del-b", "name": "Med B", "schedule_type": "daily", "slot_doses": {"night": "1"}}],
+        )
+        self.client.post(
+            "/dose-logs/sync",
+            json=[{
+                "id": "log-del-b",
+                "medication_id": "med-del-b",
+                "scheduled_for": "2027-01-02T21:00:00+05:30",
+                "slot": "night",
+                "dose_amount": "1",
+                "status": "skipped",
+                "logged_at": "2027-01-02T21:05:00+05:30",
+            }],
+        )
+
+        # Delete User A via DELETE /user
+        self._as_user("del_user_a", "del_a@example.com")
+        resp = self.client.delete("/user")
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["status"], "deleted")
+        self.assertEqual(body["deleted_medications"], 1)
+        self.assertEqual(body["deleted_dose_logs"], 1)
+        self.assertEqual(body["deleted_user_profile"], 1)
+
+        # User A data is completely erased
+        self.assertEqual(self.client.get("/meds").json()["medications"], [])
+        self.assertEqual(self.client.get("/dose-logs").json()["dose_logs"], [])
+        self.assertEqual(self.client.get("/users/me").status_code, 404)
+
+        # User B data is completely untouched
+        self._as_user("del_user_b", "del_b@example.com")
+        self.assertEqual(len(self.client.get("/meds").json()["medications"]), 1)
+        self.assertEqual(len(self.client.get("/dose-logs").json()["dose_logs"]), 1)
+        self.assertEqual(self.client.get("/users/me").status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

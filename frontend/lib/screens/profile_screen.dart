@@ -76,6 +76,8 @@ class ProfileScreen extends StatefulWidget {
   final GlobalKey? quickStatsKey;
   final GlobalKey? preferencesKey;
   final VoidCallback? onStartWalkthrough;
+  final bool? isGoogleAccountOverride;
+  final Future<String?> Function(String? password)? onDeleteAccountOverride;
 
   const ProfileScreen({
     super.key,
@@ -88,6 +90,8 @@ class ProfileScreen extends StatefulWidget {
     this.quickStatsKey,
     this.preferencesKey,
     this.onStartWalkthrough,
+    this.isGoogleAccountOverride,
+    this.onDeleteAccountOverride,
   });
 
   @override
@@ -156,7 +160,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     themeNotifier.value = value ? ThemeMode.dark : ThemeMode.light;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('is_dark_mode', value);
-    await prefs.setBool(UserStorage.key('is_dark_mode'), value);
   }
 
   void _onSyncCompleted() {
@@ -191,15 +194,40 @@ class _ProfileScreenState extends State<ProfileScreen> {
           prefs.getString(UserStorage.key('saved_medications')) ?? '[]';
       final decoded = jsonDecode(rawMeds);
       final List<dynamic> meds = decoded is List ? decoded : [];
-      await NotificationService().scheduleMedicationReminders(meds);
+      final ok = await NotificationService().scheduleMedicationReminders(meds);
+      if (!ok && mounted) {
+        CareSenseToast.showBanner(
+          context,
+          message: 'Notifications paused',
+          actionLabel: 'Enable',
+          dismissOnAction: false,
+          onAction: () => unawaited(() async {
+            final enabled =
+                await NotificationService().requestOrOpenNotificationSettings();
+            if (enabled) {
+              await NotificationService()
+                  .scheduleMedicationReminders(meds, promptIfDenied: false);
+              CareSenseToast.dismissBanner();
+            }
+          }()),
+        );
+      }
     } catch (e) {
       debugPrint('Failed to reschedule medication reminders: $e');
       if (mounted) {
         CareSenseToast.showBanner(
           context,
-          message: "Reminder couldn't be set",
-          actionLabel: 'Fix',
-          onAction: () => unawaited(_rescheduleSavedReminders(prefs)),
+          message: 'Notifications paused',
+          actionLabel: 'Enable',
+          dismissOnAction: false,
+          onAction: () => unawaited(() async {
+            final enabled =
+                await NotificationService().requestOrOpenNotificationSettings();
+            if (enabled) {
+              await _rescheduleSavedReminders(prefs);
+              CareSenseToast.dismissBanner();
+            }
+          }()),
         );
       }
     }
@@ -249,7 +277,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final profile = await SyncService.loadLocalProfile();
     final savedReminders =
         prefs.getBool(NotificationService.remindersEnabledKey);
-    final savedDark = prefs.getBool(UserStorage.key('is_dark_mode'));
+    final savedDark = prefs.getBool('is_dark_mode');
 
     if (!mounted) return;
     setState(() {
@@ -623,6 +651,140 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
     if (confirmed != true || !mounted) return;
     await _logout(context);
+  }
+
+  bool _isGoogleAccount() {
+    if (widget.isGoogleAccountOverride != null) {
+      return widget.isGoogleAccountOverride!;
+    }
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return false;
+      return user.providerData.any(
+        (p) => p.providerId.toLowerCase() == 'google.com',
+      ) && !user.providerData.any(
+        (p) => p.providerId.toLowerCase() == 'password',
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String?> _performReauthAndDeleteAccount(String? password) async {
+    if (widget.onDeleteAccountOverride != null) {
+      return widget.onDeleteAccountOverride!(password);
+    }
+
+    final User? user;
+    try {
+      user = FirebaseAuth.instance.currentUser;
+    } catch (_) {
+      return 'You must be signed in to delete your account.';
+    }
+    if (user == null) {
+      return 'You must be signed in to delete your account.';
+    }
+
+    final isGoogle = _isGoogleAccount();
+    final uid = user.uid;
+
+    // 1. Re-authenticate BEFORE touching the backend DB so a failed password
+    //    or cancelled Google prompt can never leave the account half-deleted.
+    try {
+      if (isGoogle) {
+        final googleUser = await GoogleSignIn().signIn();
+        if (googleUser == null) {
+          return 'Google confirmation cancelled.';
+        }
+        final googleAuth = await googleUser.authentication;
+        final credential = GoogleAuthProvider.credential(
+          accessToken: googleAuth.accessToken,
+          idToken: googleAuth.idToken,
+        );
+        await user.reauthenticateWithCredential(credential);
+      } else {
+        final email = (user.email ?? '').trim();
+        final trimmedPwd = (password ?? '').trim();
+        if (email.isEmpty) {
+          return 'Could not determine your account email. Please sign in again.';
+        }
+        if (trimmedPwd.isEmpty) {
+          return 'Please enter your current password.';
+        }
+        final credential = EmailAuthProvider.credential(
+          email: email,
+          password: password!,
+        );
+        await user.reauthenticateWithCredential(credential);
+      }
+    } on FirebaseAuthException catch (e) {
+      if (e.code == 'wrong-password' || e.code == 'invalid-credential') {
+        return 'Incorrect password. Please try again.';
+      }
+      if (e.code == 'too-many-requests') {
+        return 'Too many attempts. Please wait a moment and try again.';
+      }
+      if (e.code == 'network-request-failed') {
+        return 'Network error. Check your connection and try again.';
+      }
+      return e.message ?? 'Re-authentication failed. Please try again.';
+    } catch (e) {
+      debugPrint('Delete account re-auth failed: $e');
+      return 'Re-authentication failed. Please try again.';
+    }
+
+    // 2. Cascade-delete all server-side user data via DELETE /user.
+    try {
+      await SyncService.deleteAccountOnServer();
+    } catch (e) {
+      debugPrint('Server account deletion failed: $e');
+      final sanitized = sanitizeToastMessage(e.toString());
+      return sanitized == e.toString()
+          ? 'Could not delete your cloud data. Please try again.'
+          : sanitized;
+    }
+
+    // 3. Cancel local reminders & wipe scoped UserStorage (keeps is_dark_mode).
+    await SyncService.clearLocalAccountDataForDeletion(uid);
+
+    // 4. Delete Firebase Auth account and sign out of GoogleSignIn if applicable.
+    try {
+      await user.delete();
+    } on FirebaseAuthException catch (e) {
+      return e.message ?? 'Could not remove Firebase account. Please try again.';
+    }
+    if (isGoogle) {
+      try {
+        await GoogleSignIn().signOut();
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  Future<void> _confirmAndDeleteAccount() async {
+    final isGoogle = _isGoogleAccount();
+    final deleted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _DeleteAccountDialog(
+        palette: _p,
+        isGoogleAccount: isGoogle,
+        onConfirmDelete: _performReauthAndDeleteAccount,
+      ),
+    );
+    if (deleted != true || !mounted) return;
+
+    // 5. Clear navigation stack to LoginScreen and show confirmation toast.
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
+      (route) => false,
+    );
+    CareSenseToast.show(
+      context,
+      'Your account has been deleted.',
+      bottomOffset: 28,
+    );
   }
 
   Future<void> _confirmAndDeleteAllData() async {
@@ -1376,6 +1538,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           onTap: _confirmAndSignOut,
                         ),
                         _buildSectionRow(
+                          icon: Icons.person_remove_outlined,
+                          label: 'Delete Account',
+                          isDark: isDark,
+                          iconColor: isDark
+                              ? const Color(0xFFE07A7A)
+                              : _p.danger.withValues(alpha: 0.78),
+                          labelColor: isDark
+                              ? const Color(0xFFE07A7A)
+                              : _p.danger.withValues(alpha: 0.82),
+                          showChevron: false,
+                          onTap: _confirmAndDeleteAccount,
+                        ),
+                        _buildSectionRow(
                           icon: Icons.delete_outline_rounded,
                           label: _isDeletingData
                               ? 'Deleting Data...'
@@ -1594,6 +1769,264 @@ class _DeleteAllDataDialogState extends State<_DeleteAllDataDialog> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _DeleteAccountDialog extends StatefulWidget {
+  final HomePalette palette;
+  final bool isGoogleAccount;
+  final Future<String?> Function(String? password) onConfirmDelete;
+
+  const _DeleteAccountDialog({
+    required this.palette,
+    required this.isGoogleAccount,
+    required this.onConfirmDelete,
+  });
+
+  @override
+  State<_DeleteAccountDialog> createState() => _DeleteAccountDialogState();
+}
+
+class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
+  final TextEditingController _passwordController = TextEditingController();
+  bool _obscurePassword = true;
+  bool _isSubmitting = false;
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_isSubmitting) return;
+    if (!widget.isGoogleAccount && _passwordController.text.trim().isEmpty) {
+      setState(() => _errorText = 'Please enter your current password.');
+      return;
+    }
+
+    setState(() {
+      _isSubmitting = true;
+      _errorText = null;
+    });
+
+    final error = await widget.onConfirmDelete(
+      widget.isGoogleAccount ? null : _passwordController.text,
+    );
+
+    if (!mounted) return;
+    if (error == null) {
+      Navigator.pop(context, true);
+    } else {
+      setState(() {
+        _isSubmitting = false;
+        _errorText = error;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.palette;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surface = isDark ? const Color(0xFF1E2029) : Colors.white;
+    final border = isDark ? const Color(0xFF2B2E3B) : p.border;
+    final titleColor = isDark ? Colors.white : const Color(0xFF14161B);
+    final bodyColor =
+        isDark ? const Color(0xFFA8AAB8) : const Color(0xFF5E616B);
+    final dangerBg =
+        isDark ? const Color(0xFFC93B44) : const Color(0xFFB91C1C);
+
+    return AlertDialog(
+      backgroundColor: surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: isDark ? BorderSide(color: border) : BorderSide.none,
+      ),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      titlePadding: const EdgeInsets.fromLTRB(22, 22, 22, 8),
+      contentPadding: const EdgeInsets.fromLTRB(22, 0, 22, 20),
+      actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+      title: Text(
+        'Delete Account?',
+        style: TextStyle(
+          color: titleColor,
+          fontSize: 19,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'All medications, dose logs, skin screenings, and health profile '
+            'data will be permanently erased and cannot be undone.',
+            style: TextStyle(color: bodyColor, fontSize: 14, height: 1.45),
+          ),
+          const SizedBox(height: 14),
+          if (widget.isGoogleAccount)
+            Text(
+              "You'll be asked to confirm with Google before deletion.",
+              style: TextStyle(
+                color: titleColor,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            )
+          else ...[
+            Text(
+              'Enter your current password to confirm:',
+              style: TextStyle(
+                color: titleColor,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _passwordController,
+              obscureText: _obscurePassword,
+              enabled: !_isSubmitting,
+              autocorrect: false,
+              enableSuggestions: false,
+              style: TextStyle(color: isDark ? Colors.white : p.inkPrimary),
+              onChanged: (_) {
+                if (_errorText != null) setState(() => _errorText = null);
+              },
+              onSubmitted: (_) => _submit(),
+              decoration: InputDecoration(
+                hintText: 'Current password',
+                hintStyle: isDark
+                    ? const TextStyle(color: Color(0xFF7E8190))
+                    : null,
+                filled: true,
+                fillColor: isDark ? const Color(0xFF131419) : Colors.white,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 11,
+                ),
+                suffixIcon: IconButton(
+                  onPressed: () =>
+                      setState(() => _obscurePassword = !_obscurePassword),
+                  icon: Icon(
+                    _obscurePassword
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                    size: 18,
+                    color: isDark
+                        ? const Color(0xFF8C8F9E)
+                        : const Color(0xFF6C6E78),
+                  ),
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: border),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: border),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: dangerBg, width: 1.4),
+                ),
+              ),
+            ),
+          ],
+          if (_errorText != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _errorText!,
+              style: TextStyle(
+                color: isDark ? const Color(0xFFF87171) : dangerBg,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        Row(
+          children: [
+            Expanded(
+              child: SizedBox(
+                height: 44,
+                child: OutlinedButton(
+                  onPressed:
+                      _isSubmitting ? null : () => Navigator.pop(context, false),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: isDark
+                        ? const Color(0xFF262936)
+                        : const Color(0xFFF2F1EA),
+                    foregroundColor: isDark
+                        ? const Color(0xFFDCE0EA)
+                        : const Color(0xFF2A2E2C),
+                    side: BorderSide(
+                      color: isDark
+                          ? const Color(0xFF35394A)
+                          : const Color(0xFFE2E0D6),
+                    ),
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: const Text(
+                    'Cancel',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: SizedBox(
+                height: 44,
+                child: ElevatedButton(
+                  onPressed: _isSubmitting ? null : _submit,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: dangerBg,
+                    foregroundColor: Colors.white,
+                    disabledBackgroundColor: dangerBg.withValues(alpha: 0.6),
+                    disabledForegroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: _isSubmitting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text(
+                          'Delete permanently',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                 ),
               ),
             ),

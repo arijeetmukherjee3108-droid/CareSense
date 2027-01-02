@@ -5,7 +5,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:frontend/core/user_storage.dart';
-import 'package:frontend/main.dart' show themeNotifier;
 import 'package:frontend/services/notification_service.dart';
 import 'package:frontend/services/sync_service.dart';
 import 'package:frontend/widgets/app_walkthrough_overlay.dart';
@@ -134,7 +133,10 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  Future<void> _completePostLogin({String? fullNameOverride}) async {
+  Future<void> _completePostLogin({
+    String? fullNameOverride,
+    bool isNewSignUp = false,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
     final uid = FirebaseAuth.instance.currentUser?.uid;
 
@@ -146,19 +148,19 @@ class _LoginScreenState extends State<LoginScreen> {
     SyncService.resetInMemoryState();
     SyncService.forceTokenRefreshForNextRequest();
 
+    // Theme mode is strictly device-level: never reset or override
+    // `themeNotifier` or `is_dark_mode` when signing into any account.
     if (uid != null && uid.isNotEmpty) {
       await UserStorage.activateUser(prefs, uid: uid);
-      final userPrefDark =
-          prefs.getBool(UserStorage.key('is_dark_mode', uid: uid)) ?? false;
-      themeNotifier.value = userPrefDark ? ThemeMode.dark : ThemeMode.light;
-      await prefs.setBool('is_dark_mode', userPrefDark);
     } else {
       await prefs.setBool('is_logged_in', true);
-      themeNotifier.value = ThemeMode.light;
-      await prefs.setBool('is_dark_mode', false);
     }
 
-    unawaited(SyncService.syncUserProfile(fullNameOverride: fullNameOverride));
+    if (isNewSignUp) {
+      await SyncService.syncUserProfile(fullNameOverride: fullNameOverride);
+    } else {
+      unawaited(SyncService.syncUserProfile(fullNameOverride: fullNameOverride));
+    }
     // Pull fresh profile, medications, and dose logs for the signed-in account.
     await SyncService.fetchUserProfile();
     unawaited(SyncService.syncAll());
@@ -193,12 +195,13 @@ class _LoginScreenState extends State<LoginScreen> {
   String _friendlyAuthError(FirebaseAuthException e) {
     switch (e.code) {
       case 'user-not-found':
-        return 'No account found for this email. Switch to Sign up.';
+        return 'No account found for this email. Please sign up first.';
       case 'wrong-password':
+        return 'Incorrect password. Try again or tap Forgot?';
       case 'invalid-credential':
-        return 'Incorrect email or password. Please try again.';
+        return 'Incorrect email or password. Try again or tap Forgot?';
       case 'email-already-in-use':
-        return 'An account already exists with this email. Try logging in.';
+        return 'An account with this email already exists. Log in instead.';
       case 'weak-password':
         return 'Password is too weak. Use at least 6 characters.';
       case 'invalid-email':
@@ -210,6 +213,53 @@ class _LoginScreenState extends State<LoginScreen> {
       default:
         return e.message ?? 'Authentication failed. Please try again.';
     }
+  }
+
+  /// Cross-verifies email/password failure causes against backend `POST /auth/check-email`
+  /// so Firebase Email Enumeration Protection (`invalid-credential`) still yields
+  /// crisp, actionable guidance for all 4 edge cases.
+  Future<String> _resolveDetailedAuthError(
+    FirebaseAuthException e,
+    String email, {
+    required bool isSignUp,
+  }) async {
+    if (e.code == 'user-not-found') {
+      return 'No account found for this email. Please sign up first.';
+    }
+
+    final shouldCheck = isSignUp
+        ? e.code == 'email-already-in-use'
+        : (e.code == 'invalid-credential' || e.code == 'wrong-password');
+    if (!shouldCheck) {
+      return _friendlyAuthError(e);
+    }
+
+    final status = await SyncService.checkEmailStatus(email);
+    if (status == null) {
+      if (e.code == 'wrong-password') {
+        return 'Incorrect password. Try again or tap Forgot?';
+      }
+      return _friendlyAuthError(e);
+    }
+
+    final exists = status['exists'] == true;
+    final hasGoogle = status['has_google'] == true;
+    final hasPassword = status['has_password'] == true;
+
+    if (isSignUp) {
+      if (exists && hasGoogle && !hasPassword) {
+        return 'This email is linked to Google Sign-In. Tap the Google button to log in.';
+      }
+      return 'An account with this email already exists. Log in instead.';
+    }
+
+    if (!exists) {
+      return 'No account found for this email. Please sign up first.';
+    }
+    if (hasGoogle && !hasPassword) {
+      return 'This email is linked to Google Sign-In. Tap the Google button to log in.';
+    }
+    return 'Incorrect password. Try again or tap Forgot?';
   }
 
   Future<void> _showForgotPasswordDialog() async {
@@ -309,6 +359,29 @@ class _LoginScreenState extends State<LoginScreen> {
                         dialogError = null;
                       });
                       try {
+                        final status =
+                            await SyncService.checkEmailStatus(email);
+                        if (status != null) {
+                          final exists = status['exists'] == true;
+                          final hasGoogle = status['has_google'] == true;
+                          final hasPassword = status['has_password'] == true;
+                          if (!exists) {
+                            setDialogState(() {
+                              isSending = false;
+                              dialogError =
+                                  'No account found for this email. Please sign up first.';
+                            });
+                            return;
+                          }
+                          if (hasGoogle && !hasPassword) {
+                            setDialogState(() {
+                              isSending = false;
+                              dialogError =
+                                  'This email is linked to Google Sign-In. Tap the Google button to log in.';
+                            });
+                            return;
+                          }
+                        }
                         await FirebaseAuth.instance
                             .sendPasswordResetEmail(email: email);
                         if (dialogCtx.mounted) Navigator.pop(dialogCtx);
@@ -320,9 +393,14 @@ class _LoginScreenState extends State<LoginScreen> {
                           );
                         }
                       } on FirebaseAuthException catch (e) {
+                        final msg = await _resolveDetailedAuthError(
+                          e,
+                          email,
+                          isSignUp: false,
+                        );
                         setDialogState(() {
                           isSending = false;
-                          dialogError = _friendlyAuthError(e);
+                          dialogError = msg;
                         });
                       } catch (e) {
                         setDialogState(() {
@@ -414,10 +492,18 @@ class _LoginScreenState extends State<LoginScreen> {
           password: password,
         );
       }
-      await _completePostLogin(fullNameOverride: fullNameOverride);
+      await _completePostLogin(
+        fullNameOverride: fullNameOverride,
+        isNewSignUp: _isSignUp,
+      );
     } on FirebaseAuthException catch (e) {
+      final message = await _resolveDetailedAuthError(
+        e,
+        _emailController.text.trim(),
+        isSignUp: _isSignUp,
+      );
       if (mounted) {
-        setState(() => _authError = _friendlyAuthError(e));
+        setState(() => _authError = message);
       }
     } catch (e) {
       if (mounted) {

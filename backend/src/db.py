@@ -71,6 +71,7 @@ def _migrate_users_table(target_engine) -> None:
         "health_conditions": json_ddl,
         "morning_dose_time": "VARCHAR(16) NOT NULL DEFAULT '08:00'",
         "afternoon_dose_time": "VARCHAR(16) NOT NULL DEFAULT '13:30'",
+        "evening_dose_time": "VARCHAR(16) NOT NULL DEFAULT '18:00'",
         "night_dose_time": "VARCHAR(16) NOT NULL DEFAULT '21:00'",
         "profile_completed": bool_ddl,
     }
@@ -80,6 +81,12 @@ def _migrate_users_table(target_engine) -> None:
             if col_name not in existing_cols:
                 conn.execute(text(f"ALTER TABLE users ADD COLUMN {col_name} {col_ddl}"))
                 logger.info("Added missing column users.%s", col_name)
+
+        if "medications" in inspector.get_table_names():
+            med_cols = {col["name"] for col in inspector.get_columns("medications")}
+            if "slot_times_json" not in med_cols:
+                conn.execute(text("ALTER TABLE medications ADD COLUMN slot_times_json TEXT"))
+                logger.info("Added missing column medications.slot_times_json")
 
 
 def init_db() -> None:

@@ -16,6 +16,7 @@ class UserStorage {
   static const List<String> userScopedBaseKeys = [
     'saved_medications',
     'pending_deleted_med_ids',
+    'pending_deleted_dose_log_ids',
     'dose_logs',
     'screening_history',
     'saved_prescriptions',

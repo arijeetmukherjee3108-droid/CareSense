@@ -15,10 +15,12 @@ class ApiConstants {
   static String get medsSyncEndpoint => '$baseUrl/meds/sync';
   static String get doseLogsEndpoint => '$baseUrl/dose-logs';
   static String get doseLogsSyncEndpoint => '$baseUrl/dose-logs/sync';
+  static String get userAccountEndpoint => '$baseUrl/user';
   static String get userDataEndpoint => '$baseUrl/user/data';
   static String get usersSyncEndpoint => '$baseUrl/users/sync';
   static String get usersMeEndpoint => '$baseUrl/users/me';
   static String get usersProfileEndpoint => '$baseUrl/users/profile';
+  static String get authCheckEmailEndpoint => '$baseUrl/auth/check-email';
   static String get chatEndpoint => '$baseUrl/chat';
 
   static Future<void> init() async {

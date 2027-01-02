@@ -266,6 +266,14 @@ def _serialize_medication(row: MedicationDB) -> Dict[str, Any]:
         parsed_slots = json.loads(row.slots_json or "{}")
     except (ValueError, TypeError):
         parsed_slots = {}
+    parsed_slot_times: Optional[Dict[str, Any]] = None
+    if row.slot_times_json:
+        try:
+            loaded = json.loads(row.slot_times_json)
+            if isinstance(loaded, dict):
+                parsed_slot_times = loaded
+        except (ValueError, TypeError):
+            parsed_slot_times = None
     return {
         "id": row.id,
         "user_id": row.user_id,
@@ -274,6 +282,7 @@ def _serialize_medication(row: MedicationDB) -> Dict[str, Any]:
         "schedule_type": row.schedule_type,
         "slots_json": row.slots_json,
         "slot_doses": parsed_slots if isinstance(parsed_slots, dict) else {},
+        "slot_times": parsed_slot_times if parsed_slot_times is not None else dict(DEFAULT_SLOT_TIMES),
         "meal_timing": row.meal_timing,
         "duration_days": row.duration_days,
         "start_date": row.start_date,
@@ -290,6 +299,12 @@ def _resolve_slots_json(item: MedicationSyncItem) -> str:
     if isinstance(item.slot_doses, dict):
         return json.dumps(item.slot_doses)
     return "{}"
+
+
+def _resolve_slot_times_json(item: MedicationSyncItem) -> Optional[str]:
+    if isinstance(item.slot_times, dict) and item.slot_times:
+        return json.dumps(item.slot_times)
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -358,6 +373,7 @@ def sync_medications(
             )
 
         slots_json = _resolve_slots_json(item)
+        slot_times_json = _resolve_slot_times_json(item)
         needs_review = (
             bool(item.needs_review)
             if item.needs_review is not None
@@ -376,6 +392,7 @@ def sync_medications(
                 dosage=item.dosage,
                 schedule_type=item.schedule_type,
                 slots_json=slots_json,
+                slot_times_json=slot_times_json,
                 meal_timing=item.meal_timing,
                 duration_days=item.duration_days,
                 start_date=item.start_date,
@@ -390,6 +407,8 @@ def sync_medications(
             existing.dosage = item.dosage
             existing.schedule_type = item.schedule_type
             existing.slots_json = slots_json
+            if slot_times_json is not None:
+                existing.slot_times_json = slot_times_json
             existing.meal_timing = item.meal_timing
             existing.duration_days = item.duration_days
             existing.start_date = item.start_date

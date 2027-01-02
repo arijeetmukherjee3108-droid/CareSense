@@ -114,6 +114,7 @@ class CareSenseToast {
     String? actionLabel,
     VoidCallback? onAction,
     VoidCallback? onDismiss,
+    bool dismissOnAction = true,
   }) {
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) return;
@@ -129,6 +130,7 @@ class CareSenseToast {
           message: cleanMessage,
           actionLabel: actionLabel,
           onAction: onAction,
+          dismissOnAction: dismissOnAction,
           onDismiss: () {
             if (_activeBannerEntry == entry) {
               dismissCareSenseBanner();
@@ -700,20 +702,172 @@ class _UndoToastState extends State<_UndoToast>
 }
 
 // ---------------------------------------------------------------------------
-// 3. Persistent Top Amber Banner
+// 3. Theme-Matched Notification Warning Banner (in-layout & overlay variants)
 // ---------------------------------------------------------------------------
+
+/// Clean, non-overlapping notification warning card styled for CareSense's
+/// Neutral Obsidian Dark Mode and Warm Sage Light Mode.
+class CareSenseNotificationBanner extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+  final String actionLabel;
+  final VoidCallback? onAction;
+  final VoidCallback? onDismiss;
+  final EdgeInsetsGeometry margin;
+
+  const CareSenseNotificationBanner({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.actionLabel = 'Enable',
+    this.onAction,
+    this.onDismiss,
+    this.margin = EdgeInsets.zero,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor =
+        isDark ? const Color(0xFF1E2029) : const Color(0xFFFFFFFF);
+    final borderColor =
+        isDark ? const Color(0xFF3D3220) : const Color(0xFFE8DFC8);
+    final iconColor =
+        isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
+    final titleColor =
+        isDark ? const Color(0xFFFFFFFF) : const Color(0xFF14161B);
+    final subColor =
+        isDark ? const Color(0xFF9A9CA8) : const Color(0xFF5E616B);
+    final pillBg =
+        isDark ? const Color(0xFF1E844E) : const Color(0xFF18241D);
+    final closeColor =
+        isDark ? const Color(0xFF8E909E) : const Color(0xFF7A7D85);
+
+    return Container(
+      width: double.infinity,
+      margin: margin,
+      padding: const EdgeInsets.fromLTRB(13, 11, 8, 11),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: borderColor, width: 1.0),
+        boxShadow: isDark
+            ? null
+            : const [
+                BoxShadow(
+                  color: Color(0x0D18241D),
+                  blurRadius: 10,
+                  offset: Offset(0, 3),
+                ),
+              ],
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Icon(
+            Icons.notifications_off_outlined,
+            size: 20,
+            color: iconColor,
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: titleColor,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    height: 1.2,
+                  ),
+                ),
+                if (subtitle != null && subtitle!.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: subColor,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w400,
+                      height: 1.25,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (actionLabel.isNotEmpty) ...[
+            const SizedBox(width: 10),
+            Material(
+              color: pillBg,
+              borderRadius: BorderRadius.circular(99),
+              child: InkWell(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  onAction?.call();
+                },
+                borderRadius: BorderRadius.circular(99),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 7,
+                  ),
+                  child: Text(
+                    actionLabel,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+          if (onDismiss != null) ...[
+            const SizedBox(width: 2),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onDismiss,
+              child: SizedBox(
+                width: 28,
+                height: 28,
+                child: Center(
+                  child: Icon(
+                    Icons.close_rounded,
+                    size: 16,
+                    color: closeColor,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
 
 class _PersistentTopBanner extends StatefulWidget {
   final String message;
   final String? actionLabel;
   final VoidCallback? onAction;
   final VoidCallback onDismiss;
+  final bool dismissOnAction;
 
   const _PersistentTopBanner({
     required this.message,
     this.actionLabel,
     this.onAction,
     required this.onDismiss,
+    this.dismissOnAction = true,
   });
 
   @override
@@ -785,20 +939,7 @@ class _PersistentTopBannerState extends State<_PersistentTopBanner>
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final reduced = media.disableAnimations;
-
-    final bgColor =
-        isDark ? const Color(0xFF2B2114) : const Color(0xFFFEF3DC);
-    final borderColor = isDark
-        ? const Color(0xFFD98218).withValues(alpha: 0.45)
-        : const Color(0xFFE2A53A);
-    final iconColor =
-        isDark ? const Color(0xFFF5B041) : const Color(0xFFB4690E);
-    final textColor =
-        isDark ? const Color(0xFFFDF3E3) : const Color(0xFF3D2605);
-    final closeColor =
-        isDark ? const Color(0xFFD3B485) : const Color(0xFF8C5D19);
 
     return Positioned(
       top: media.padding.top + 8,
@@ -809,6 +950,7 @@ class _PersistentTopBannerState extends State<_PersistentTopBanner>
           constraints: const BoxConstraints(maxWidth: 440),
           child: Material(
             color: Colors.transparent,
+            elevation: 0,
             child: AnimatedBuilder(
               animation: _curved,
               builder: (_, child) {
@@ -830,91 +972,16 @@ class _PersistentTopBannerState extends State<_PersistentTopBanner>
                 },
                 movementDuration: const Duration(milliseconds: 180),
                 onDismissed: (_) => _handleSwipedAway(),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.fromLTRB(13, 10, 8, 10),
-                  decoration: BoxDecoration(
-                    color: bgColor,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: borderColor, width: 1.0),
-                    boxShadow: [
-                      BoxShadow(
-                        color: isDark
-                            ? const Color(0x66000000)
-                            : const Color(0x22000000),
-                        blurRadius: 18,
-                        offset: const Offset(0, 6),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.warning_amber_rounded,
-                        size: 20,
-                        color: iconColor,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          widget.message,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: textColor,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            height: 1.25,
-                          ),
-                        ),
-                      ),
-                      if (widget.actionLabel != null &&
-                          widget.actionLabel!.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        GestureDetector(
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            widget.onAction?.call();
-                            _dismissAnimated();
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 11,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF5B041),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              widget.actionLabel!,
-                              style: const TextStyle(
-                                color: Color(0xFF181208),
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(width: 2),
-                      GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: _dismissAnimated,
-                        child: SizedBox(
-                          width: 28,
-                          height: 28,
-                          child: Center(
-                            child: Icon(
-                              Icons.close_rounded,
-                              size: 16,
-                              color: closeColor,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                child: CareSenseNotificationBanner(
+                  title: widget.message,
+                  actionLabel: widget.actionLabel ?? 'Enable',
+                  onAction: () {
+                    widget.onAction?.call();
+                    if (widget.dismissOnAction) {
+                      _dismissAnimated();
+                    }
+                  },
+                  onDismiss: _dismissAnimated,
                 ),
               ),
             ),

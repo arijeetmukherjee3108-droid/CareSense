@@ -433,6 +433,7 @@ class DoseLogService {
 
     final targetDate = localDateKey(scheduledFor);
     final List<Map<String, dynamic>> kept = [];
+    final List<String> removedIds = [];
     bool changed = false;
 
     for (final item in decoded) {
@@ -447,6 +448,10 @@ class DoseLogService {
           matchesSlot &&
           ts != null &&
           localDateKey(ts) == targetDate) {
+        final id = map['id']?.toString() ?? '';
+        if (id.isNotEmpty) {
+          removedIds.add(id);
+        }
         changed = true;
         continue;
       }
@@ -455,6 +460,21 @@ class DoseLogService {
 
     if (changed) {
       await prefs.setString(storageKey, jsonEncode(kept));
+      if (removedIds.isNotEmpty) {
+        final pendingKey = UserStorage.key('pending_deleted_dose_log_ids');
+        final existingRaw = prefs.getString(pendingKey) ?? '[]';
+        final Set<String> pending = {};
+        try {
+          final parsed = jsonDecode(existingRaw);
+          if (parsed is List) {
+            for (final id in parsed) {
+              pending.add(id.toString());
+            }
+          }
+        } catch (_) {}
+        pending.addAll(removedIds);
+        await prefs.setString(pendingKey, jsonEncode(pending.toList()));
+      }
       changesTick.value++;
     }
   }

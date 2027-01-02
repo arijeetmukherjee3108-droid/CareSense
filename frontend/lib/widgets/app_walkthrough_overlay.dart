@@ -139,11 +139,13 @@ class WalkthroughPrefs {
 /// (first mounted `RenderBox` with non-zero size wins), or a dynamic
 /// [resolveKey] callback evaluated right when the step becomes active.
 /// Set [isAvailable] to skip conditional steps cleanly when absent.
+/// Set [prepareStep] to run any smooth scroll before target measurement.
 class WalkthroughStep {
   final GlobalKey? targetKey;
   final List<GlobalKey>? candidateKeys;
   final GlobalKey? Function()? resolveKey;
   final bool Function()? isAvailable;
+  final Future<void> Function()? prepareStep;
   final String title;
   final String description;
   final double borderRadius;
@@ -153,6 +155,7 @@ class WalkthroughStep {
     this.candidateKeys,
     this.resolveKey,
     this.isAvailable,
+    this.prepareStep,
     required this.title,
     required this.description,
     this.borderRadius = 18.0,
@@ -392,6 +395,17 @@ class AppWalkthroughController {
     await _waitNextFrame();
     if (_disposed || generation != _measureGeneration || !isShowing) return;
 
+    // Optional step preparation (e.g., scrolling a list cleanly below sticky headers)
+    // while keeping the prior rect or hidden resolving state intact.
+    if (step.prepareStep != null) {
+      try {
+        await step.prepareStep!();
+      } catch (_) {}
+      if (_disposed || generation != _measureGeneration || !isShowing) return;
+      await _waitNextFrame();
+      if (_disposed || generation != _measureGeneration || !isShowing) return;
+    }
+
     final rect = hasKey
         ? await _ensureVisibleAndMeasure(step, generation)
         : null;
@@ -430,21 +444,30 @@ class AppWalkthroughController {
           axisDirectionToAxis(scrollable.axisDirection) == Axis.vertical;
       if (isVerticalScrollable) {
         final renderObj = ctx.findRenderObject();
+        final viewportObj = scrollable.context.findRenderObject();
         if (renderObj is RenderBox &&
             renderObj.hasSize &&
             renderObj.size.width > 0 &&
             renderObj.size.height > 0) {
           final pos =
               renderObj.localToGlobal(Offset.zero, ancestor: overlayBox);
-          final viewHeight =
+          final double viewHeight =
               overlayBox?.size.height ?? MediaQuery.sizeOf(ctx).height;
-          final offTop = pos.dy < 96;
-          final offBottom = pos.dy + renderObj.size.height > viewHeight - 130;
+          double minVisibleTop = 96.0;
+          double maxVisibleBottom = viewHeight - 130.0;
+          if (viewportObj is RenderBox && viewportObj.hasSize) {
+            final vpOrigin =
+                viewportObj.localToGlobal(Offset.zero, ancestor: overlayBox);
+            minVisibleTop = vpOrigin.dy + 12.0;
+            maxVisibleBottom = vpOrigin.dy + viewportObj.size.height - 24.0;
+          }
+          final offTop = pos.dy < minVisibleTop;
+          final offBottom = pos.dy + renderObj.size.height > maxVisibleBottom;
           if (offTop || offBottom) {
             await Scrollable.ensureVisible(
               ctx,
-              alignment: 0.25,
-              duration: const Duration(milliseconds: 220),
+              alignment: 0.08,
+              duration: const Duration(milliseconds: 240),
               curve: Curves.easeOutCubic,
             );
             await _waitNextFrame();

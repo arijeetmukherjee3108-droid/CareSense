@@ -974,4 +974,108 @@ void main() {
     expect(tester.takeException(), isNull);
     controller.dispose();
   });
+
+  testWidgets(
+      'Meds Adherence Report prepareStep scrolls back to top below sticky header before measuring',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final today = DateTime(2026, 12, 28);
+    SharedPreferences.setMockInitialValues({
+      UserStorage.key('saved_medications'): jsonEncode([
+        for (int i = 0; i < 6; i++)
+          {
+            'id': 'med-scroll-$i',
+            'name': 'Medicine $i',
+            'dosage': '500 mg',
+            'schedule_type': 'daily',
+            'slot_doses': {'morning': '1', 'night': '1'},
+            'meal_timing': 'after_meal',
+            'duration_days': 5,
+            'start_date': '2026-12-28',
+          },
+      ]),
+    });
+
+    final adherenceKey = GlobalKey();
+    final scrollController = ScrollController();
+    addTearDown(scrollController.dispose);
+    late AppWalkthroughController controller;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (ctx) {
+            controller = AppWalkthroughController(contextProvider: () => ctx);
+            return MedsCalendarScreen(
+              nowOverride: today,
+              adherenceCardKey: adherenceKey,
+              scrollController: scrollController,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Scroll down so the Adherence card hides partially behind the sticky header.
+    scrollController.jumpTo(260);
+    await tester.pumpAndSettle();
+    expect(scrollController.offset, greaterThan(200));
+
+    await controller.startTabTour(
+      userId: 'u_scroll',
+      tabKey: 'meds',
+      tabLabel: 'Meds',
+      enablePulse: false,
+      steps: [
+        WalkthroughStep(
+          targetKey: adherenceKey,
+          prepareStep: () async {
+            if (!scrollController.hasClients || scrollController.offset <= 0.5) {
+              return;
+            }
+            await scrollController.animateTo(
+              0,
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeOutCubic,
+            );
+          },
+          title: 'Adherence Report',
+          description:
+              'Track your taken, skipped, and missed doses over time, and review your adherence trends anytime.',
+          borderRadius: 18,
+        ),
+      ],
+    );
+    for (int i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 80));
+    }
+
+    expect(scrollController.offset, lessThanOrEqualTo(1.0));
+    final overlay = tester.widget<AppWalkthroughOverlay>(
+      find.byType(AppWalkthroughOverlay),
+    );
+    final adherenceBox =
+        adherenceKey.currentContext!.findRenderObject()! as RenderBox;
+    final adherenceRect =
+        adherenceBox.localToGlobal(Offset.zero) & adherenceBox.size;
+    expect(overlay.targetRect, isNotNull);
+    expect(
+      (overlay.targetRect!.top - adherenceRect.top).abs(),
+      lessThan(2.0),
+    );
+    expect(
+      (overlay.targetRect!.height - adherenceRect.height).abs(),
+      lessThan(2.0),
+    );
+    // Adherence card must sit fully below the header (never clipped behind week strip).
+    expect(adherenceRect.top, greaterThan(150));
+    expect(tester.takeException(), isNull);
+    controller.dispose();
+  });
 }

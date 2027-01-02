@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/core/user_storage.dart';
 import 'package:frontend/screens/profile_edit_screen.dart';
+import 'package:frontend/services/sync_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -256,5 +257,46 @@ void main() {
       expect(find.textContaining('selected'), findsNothing);
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets(
+      'Reopening edit mode hydrates local allergies and conditions with None deselected and preserves non-empty lists',
+      (tester) async {
+    await SyncService.saveLocalProfile(
+      dateOfBirth: '1999-05-12',
+      biologicalSex: 'Female',
+      bloodGroup: 'A+',
+      phoneNumber: '9123456789',
+      drugAllergies: ['penicillin', 'Ibuprofen'],
+      healthConditions: ['asthma', 'Migraine'],
+      profileCompleted: true,
+    );
+
+    // Simulating a stale empty remote response must NOT wipe local saved lists.
+    await SyncService.saveLocalProfile(
+      drugAllergies: const [],
+      healthConditions: const [],
+      preserveExistingWhenEmpty: true,
+    );
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: ProfileEditScreen(isEditMode: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('May 12, 1999'), findsOneWidget);
+    expect(find.text('9123456789'), findsOneWidget);
+
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+
+    // Both sections show 2 selected, custom chips visible, and None deselected.
+    expect(find.text('2 selected'), findsNWidgets(2));
+    expect(find.text('Ibuprofen'), findsOneWidget);
+    expect(find.text('Migraine'), findsOneWidget);
+    expect(find.byIcon(Icons.check_rounded), findsNWidgets(4));
+    expect(tester.takeException(), isNull);
   });
 }

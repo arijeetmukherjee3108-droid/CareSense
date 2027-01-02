@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
@@ -64,6 +65,21 @@ class NotificationService {
     'evening': '18:00',
     'night': '21:00',
   };
+
+  static const MethodChannel _settingsChannel =
+      MethodChannel('com.caresense.app/notifications');
+
+  /// Emits `true` when OS notifications are denied/disabled or scheduling
+  /// genuinely fails even after `inexactAllowWhileIdle` fallback.
+  static final ValueNotifier<bool> permissionWarningNotifier =
+      ValueNotifier<bool>(false);
+
+  static bool _userDismissedWarning = false;
+
+  static void dismissPermissionWarning() {
+    _userDismissedWarning = true;
+    permissionWarningNotifier.value = false;
+  }
 
   static bool _tzInitialized = false;
 
@@ -443,24 +459,109 @@ class NotificationService {
     await requestPermissions();
   }
 
-  /// Requests Android 13+ notification permission and exact alarm permission.
-  /// Handles denial gracefully without crashing.
-  Future<void> requestPermissions() async {
+  /// Returns whether OS-level notifications are enabled for the app.
+  /// Returns `true` on non-Android platforms or when unavailable in tests.
+  Future<bool> areOsNotificationsEnabled() async {
     try {
       final androidPlugin = flutterLocalNotificationsPlugin
           .resolvePlatformSpecificImplementation<
               AndroidFlutterLocalNotificationsPlugin>();
-      if (androidPlugin == null) return;
+      if (androidPlugin == null) return true;
+      final bool? enabled = await androidPlugin.areNotificationsEnabled();
+      return enabled ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
 
-      final bool? notifGranted =
+  /// Returns whether exact alarms (`SCHEDULE_EXACT_ALARM`) are allowed by OS.
+  Future<bool> canScheduleExact() async {
+    try {
+      final androidPlugin = flutterLocalNotificationsPlugin
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>();
+      if (androidPlugin == null) return false;
+      final bool? allowed = await androidPlugin.canScheduleExactNotifications();
+      return allowed ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Opens Android's app notification settings screen directly.
+  Future<bool> openNotificationSettings() async {
+    try {
+      final opened = await _settingsChannel
+          .invokeMethod<bool>('openNotificationSettings');
+      return opened ?? false;
+    } catch (e) {
+      debugPrint('Failed to open notification settings: $e');
+      return false;
+    }
+  }
+
+  /// Requests Android 13+ notification permission first; if still denied or
+  /// permanently denied, opens Android's app notification settings screen.
+  Future<bool> requestOrOpenNotificationSettings() async {
+    _userDismissedWarning = false;
+    try {
+      final androidPlugin = flutterLocalNotificationsPlugin
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>();
+      if (androidPlugin == null) {
+        permissionWarningNotifier.value = false;
+        return true;
+      }
+
+      bool? enabled = await androidPlugin.areNotificationsEnabled();
+      if (enabled == true) {
+        permissionWarningNotifier.value = false;
+        return true;
+      }
+
+      final bool? granted =
           await androidPlugin.requestNotificationsPermission();
-      debugPrint('POST_NOTIFICATIONS granted: $notifGranted');
+      enabled = granted ?? await androidPlugin.areNotificationsEnabled();
+      if (enabled == true) {
+        permissionWarningNotifier.value = false;
+        return true;
+      }
 
-      final bool? exactGranted =
-          await androidPlugin.requestExactAlarmsPermission();
-      debugPrint('SCHEDULE_EXACT_ALARM granted: $exactGranted');
+      // Still denied / permanently denied: launch OS app notification settings.
+      await openNotificationSettings();
+      return false;
+    } catch (e) {
+      debugPrint('requestOrOpenNotificationSettings failed: $e');
+      await openNotificationSettings();
+      return false;
+    }
+  }
+
+  /// Requests Android 13+ notification permission and checks exact alarm status.
+  /// Handles denial gracefully without crashing.
+  Future<bool> requestPermissions({bool requestExact = false}) async {
+    try {
+      final androidPlugin = flutterLocalNotificationsPlugin
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>();
+      if (androidPlugin == null) return true;
+
+      bool? notifEnabled = await androidPlugin.areNotificationsEnabled();
+      if (notifEnabled != true) {
+        notifEnabled = await androidPlugin.requestNotificationsPermission();
+        notifEnabled ??= await androidPlugin.areNotificationsEnabled();
+      }
+      debugPrint('POST_NOTIFICATIONS enabled: $notifEnabled');
+
+      if (requestExact) {
+        final bool? exactGranted =
+            await androidPlugin.requestExactAlarmsPermission();
+        debugPrint('SCHEDULE_EXACT_ALARM granted: $exactGranted');
+      }
+      return notifEnabled ?? true;
     } catch (e) {
       debugPrint('Notification permission request failed: $e');
+      return true;
     }
   }
 
@@ -513,9 +614,10 @@ class NotificationService {
     } catch (_) {}
   }
 
-  /// Schedules with `exactAllowWhileIdle`, falling back gracefully to
-  /// `inexactAllowWhileIdle` if exact alarm permission is denied.
-  static Future<void> _zonedScheduleWithFallback({
+  /// Schedules with `exactAllowWhileIdle` only when OS permits exact alarms;
+  /// otherwise falls back directly to `inexactAllowWhileIdle` so reminders
+  /// never fail unnecessarily on Android 12–15 devices.
+  static Future<bool> _zonedScheduleWithFallback({
     required FlutterLocalNotificationsPlugin plugin,
     required int id,
     required String title,
@@ -524,22 +626,18 @@ class NotificationService {
     required NotificationDetails details,
     required String payload,
   }) async {
+    bool useExact = false;
     try {
-      await plugin.zonedSchedule(
-        id,
-        title,
-        body,
-        scheduledDate,
-        details,
-        payload: payload,
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
-      );
-    } catch (exactError) {
-      debugPrint(
-        'Exact alarm scheduling failed ($exactError); falling back to inexactAllowWhileIdle',
-      );
+      final androidPlugin = plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (androidPlugin != null) {
+        useExact = await androidPlugin.canScheduleExactNotifications() ?? false;
+      }
+    } catch (_) {
+      useExact = false;
+    }
+
+    if (useExact) {
       try {
         await plugin.zonedSchedule(
           id,
@@ -548,13 +646,34 @@ class NotificationService {
           scheduledDate,
           details,
           payload: payload,
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
           uiLocalNotificationDateInterpretation:
               UILocalNotificationDateInterpretation.absoluteTime,
         );
-      } catch (inexactError) {
-        debugPrint('Inexact alarm scheduling also failed: $inexactError');
+        return true;
+      } catch (exactError) {
+        debugPrint(
+          'Exact alarm scheduling failed ($exactError); falling back to inexactAllowWhileIdle',
+        );
       }
+    }
+
+    try {
+      await plugin.zonedSchedule(
+        id,
+        title,
+        body,
+        scheduledDate,
+        details,
+        payload: payload,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+      );
+      return true;
+    } catch (inexactError) {
+      debugPrint('Inexact alarm scheduling also failed: $inexactError');
+      return false;
     }
   }
 
@@ -601,17 +720,48 @@ class NotificationService {
     }
   }
 
-  Future<void> scheduleMedicationReminders(List<dynamic> medicines) async {
+  /// Checks OS permission on app resume; if enabled, clears any warning banner
+  /// and reschedules saved medication reminders automatically.
+  Future<void> recheckPermissionAndReschedule(List<dynamic> medicines) async {
+    if (!await areRemindersEnabled()) {
+      permissionWarningNotifier.value = false;
+      return;
+    }
+    final enabled = await areOsNotificationsEnabled();
+    if (enabled) {
+      _userDismissedWarning = false;
+      permissionWarningNotifier.value = false;
+      await scheduleMedicationReminders(medicines, promptIfDenied: false);
+    } else if (!_userDismissedWarning) {
+      permissionWarningNotifier.value = true;
+    }
+  }
+
+  Future<bool> scheduleMedicationReminders(
+    List<dynamic> medicines, {
+    bool promptIfDenied = true,
+  }) async {
     if (!await areRemindersEnabled()) {
       await cancelAllReminders();
+      permissionWarningNotifier.value = false;
       debugPrint('Medication reminders paused by user preference; skipping schedule.');
-      return;
+      return true;
     }
 
     if (!_initialized) {
       await init();
-    } else {
-      await requestPermissions();
+    }
+
+    bool notificationsAllowed = await areOsNotificationsEnabled();
+    if (!notificationsAllowed && promptIfDenied) {
+      notificationsAllowed = await requestPermissions();
+    }
+    if (!notificationsAllowed) {
+      if (!_userDismissedWarning) {
+        permissionWarningNotifier.value = true;
+      }
+      debugPrint('OS notifications disabled; showing non-blocking banner.');
+      return false;
     }
 
     // Clear previously scheduled alarms so deleted or expired courses do not accumulate.
@@ -619,6 +769,7 @@ class NotificationService {
 
     final tz.TZDateTime now = tz.TZDateTime.now(tz.local);
     final DateTime today = DateTime(now.year, now.month, now.day);
+    bool anyFailedAfterFallback = false;
 
     for (final rawMed in medicines) {
       if (rawMed is! Map) continue;
@@ -708,7 +859,7 @@ class NotificationService {
             'scheduled_for': DoseLogService.formatIsoWithOffset(scheduledDate),
           });
 
-          await _zonedScheduleWithFallback(
+          final scheduled = await _zonedScheduleWithFallback(
             plugin: flutterLocalNotificationsPlugin,
             id: notificationId,
             title: title,
@@ -717,13 +868,25 @@ class NotificationService {
             details: NotificationDetails(android: _buildDoseNotificationDetails()),
             payload: payload,
           );
+          if (!scheduled) {
+            anyFailedAfterFallback = true;
+          }
         }
       }
+    }
+    if (anyFailedAfterFallback) {
+      if (!_userDismissedWarning) {
+        permissionWarningNotifier.value = true;
+      }
+    } else {
+      _userDismissedWarning = false;
+      permissionWarningNotifier.value = false;
     }
     await _debugLogPendingNotifications(
       flutterLocalNotificationsPlugin,
       'after_reschedule',
     );
+    return !anyFailedAfterFallback;
   }
 
   /// Schedules a sample medication notification [seconds] from now WITH
@@ -748,16 +911,14 @@ class NotificationService {
       'scheduled_for': DoseLogService.formatIsoWithOffset(scheduledDate),
     });
 
-    await flutterLocalNotificationsPlugin.zonedSchedule(
-      999999,
-      'CareSense Test Reminder (500 mg)',
-      'Take 1 dose of CareSense Demo Med (500 mg) — After meal',
-      scheduledDate,
-      NotificationDetails(android: _buildDoseNotificationDetails()),
+    await _zonedScheduleWithFallback(
+      plugin: flutterLocalNotificationsPlugin,
+      id: 999999,
+      title: 'CareSense Test Reminder (500 mg)',
+      body: 'Take 1 dose of CareSense Demo Med (500 mg) — After meal',
+      scheduledDate: scheduledDate,
+      details: NotificationDetails(android: _buildDoseNotificationDetails()),
       payload: payload,
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-      uiLocalNotificationDateInterpretation:
-          UILocalNotificationDateInterpretation.absoluteTime,
     );
 
     return scheduledDate;

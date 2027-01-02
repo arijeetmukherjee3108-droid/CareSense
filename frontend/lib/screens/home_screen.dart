@@ -392,6 +392,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Map<String, dynamic>? _chatScreeningContext;
   bool _chatAttachMeds = false;
   late final PageController _pageController;
+  final ScrollController _medsScrollController = ScrollController();
 
   User? _safeCurrentUser() {
     try {
@@ -538,6 +539,23 @@ class _HomeScreenState extends State<HomeScreen> {
             targetKey: _wkMedsScheduleCardKey,
             isAvailable: () =>
                 WalkthroughStep.isKeyMountedWithSize(_wkMedsScheduleCardKey),
+            prepareStep: () async {
+              final ctx = _wkMedsScheduleCardKey.currentContext;
+              if (ctx == null || !ctx.mounted) return;
+              try {
+                final scrollable = Scrollable.maybeOf(ctx);
+                if (scrollable != null &&
+                    axisDirectionToAxis(scrollable.axisDirection) ==
+                        Axis.vertical) {
+                  await Scrollable.ensureVisible(
+                    ctx,
+                    alignment: 0.08,
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutCubic,
+                  );
+                }
+              } catch (_) {}
+            },
             title: 'Schedule & Dose Logging',
             description:
                 'Tap a dose to mark Taken, Skipped, or Missed right from your timeline.',
@@ -547,6 +565,17 @@ class _HomeScreenState extends State<HomeScreen> {
             targetKey: _wkAdherenceKey,
             isAvailable: () =>
                 WalkthroughStep.isKeyMountedWithSize(_wkAdherenceKey),
+            prepareStep: () async {
+              if (!_medsScrollController.hasClients) return;
+              if (_medsScrollController.offset <= 0.5) return;
+              try {
+                await _medsScrollController.animateTo(
+                  0,
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeOutCubic,
+                );
+              } catch (_) {}
+            },
             title: 'Adherence Report',
             description:
                 'Track your taken, skipped, and missed doses over time, and review your adherence trends anytime.',
@@ -666,6 +695,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _walkthroughController.dispose();
+    _medsScrollController.dispose();
     SyncService.syncCompletedTick.removeListener(_markChatMedsDirty);
     DoseLogService.changesTick.removeListener(_markChatMedsDirty);
     _pageController.dispose();
@@ -823,6 +853,7 @@ class _HomeScreenState extends State<HomeScreen> {
           medsEmptyAddPrescriptionKey: _wkMedsEmptyAddRxKey,
           medsPopulatedAddPrescriptionKey: _wkMedsPopulatedAddRxKey,
           scheduleCardKey: _wkMedsScheduleCardKey,
+          scrollController: _medsScrollController,
           onAskAI: ({prompt, category, attachMeds = false}) {
             _openChatWithContext(
               prompt: prompt,

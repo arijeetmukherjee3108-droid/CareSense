@@ -7,9 +7,10 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from src.auth import AuthenticatedUser, get_current_user
+from src.auth import AuthenticatedUser, get_current_user, is_auth_configured
 from src.db import get_db
 from src.models import DoseLogDB, MedicationDB, UserDB
 
@@ -32,8 +33,13 @@ class UserProfileUpdateRequest(BaseModel):
     health_conditions: Optional[List[str]] = None
     morning_dose_time: Optional[str] = None
     afternoon_dose_time: Optional[str] = None
+    evening_dose_time: Optional[str] = None
     night_dose_time: Optional[str] = None
     profile_completed: Optional[bool] = None
+
+
+class CheckEmailRequest(BaseModel):
+    email: str
 
 
 def _clean_string_list(values: Optional[List[str]]) -> List[str]:
@@ -64,6 +70,7 @@ def _serialize_user(row: UserDB) -> Dict[str, Any]:
         "health_conditions": list(row.health_conditions or []),
         "morning_dose_time": row.morning_dose_time or "08:00",
         "afternoon_dose_time": row.afternoon_dose_time or "13:30",
+        "evening_dose_time": row.evening_dose_time or "18:00",
         "night_dose_time": row.night_dose_time or "21:00",
         "profile_completed": bool(row.profile_completed),
         "created_at": row.created_at.isoformat() if row.created_at else None,
@@ -120,6 +127,100 @@ def sync_user_profile(
     return _serialize_user(existing)
 
 
+@router.post("/auth/check-email")
+def check_email_status(
+    payload: CheckEmailRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    Cross-verify whether an email is registered and which auth provider(s) it
+    uses so the login screen can distinguish:
+      - no account found -> prompt Sign up
+      - Google-only account -> prompt Google Sign-In
+      - password account -> prompt Incorrect password / Forgot?
+    Returns no PII (no uid, name, or photo).
+    """
+    email = (payload.email or "").strip().lower()
+    if not email or "@" not in email:
+        raise HTTPException(status_code=400, detail="Valid email address required.")
+
+    # 1. Prefer authoritative Firebase Admin lookup when configured.
+    if is_auth_configured():
+        try:
+            from firebase_admin import auth as firebase_auth
+
+            try:
+                user_record = firebase_auth.get_user_by_email(email)
+                providers = [
+                    str(p.provider_id).strip().lower()
+                    for p in (user_record.provider_data or [])
+                    if getattr(p, "provider_id", None)
+                ]
+                has_password = "password" in providers
+                has_google = "google.com" in providers
+                if not providers:
+                    # Fallback to DB row if provider_data is empty
+                    row = (
+                        db.query(UserDB)
+                        .filter(func.lower(UserDB.email) == email)
+                        .first()
+                    )
+                    if row is not None and row.auth_provider:
+                        prov = row.auth_provider.strip().lower()
+                        has_password = "password" in prov
+                        has_google = "google" in prov
+                primary_provider = (
+                    "google.com"
+                    if (has_google and not has_password)
+                    else ("password" if has_password else (providers[0] if providers else None))
+                )
+                return {
+                    "exists": True,
+                    "has_password": has_password,
+                    "has_google": has_google,
+                    "provider": primary_provider,
+                }
+            except firebase_auth.UserNotFoundError:
+                return {
+                    "exists": False,
+                    "has_password": False,
+                    "has_google": False,
+                    "provider": None,
+                }
+        except Exception:
+            # Fall through to DB lookup if Firebase Admin lookup fails transiently.
+            pass
+
+    # 2. Fallback to UserDB record when Firebase Admin is unavailable/mocked.
+    row = (
+        db.query(UserDB)
+        .filter(func.lower(UserDB.email) == email)
+        .first()
+    )
+    if row is None:
+        return {
+            "exists": False,
+            "has_password": False,
+            "has_google": False,
+            "provider": None,
+        }
+
+    prov = (row.auth_provider or "").strip().lower()
+    has_google = "google" in prov
+    has_password = "password" in prov or (not has_google and bool(prov))
+    primary_provider = (
+        "google.com"
+        if (has_google and not has_password)
+        else ("password" if has_password else (row.auth_provider or None))
+    )
+    return {
+        "exists": True,
+        "has_password": has_password,
+        "has_google": has_google,
+        "provider": primary_provider,
+    }
+
+
 @router.get("/users/me")
 def get_my_profile(
     current_user: AuthenticatedUser = Depends(get_current_user),
@@ -166,6 +267,7 @@ def update_my_profile(
     for time_field in (
         "morning_dose_time",
         "afternoon_dose_time",
+        "evening_dose_time",
         "night_dose_time",
     ):
         if time_field in data and data[time_field]:
@@ -186,26 +288,25 @@ def update_my_profile(
     return _serialize_user(row)
 
 
-@router.delete("/user/data")
-def delete_user_data(
-    current_user: AuthenticatedUser = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """Permanently delete all dose logs, medications, and profile data for the authenticated user."""
+def _cascade_delete_user_records(db: Session, uid: str) -> Dict[str, Any]:
+    """
+    Atomically delete all database records belonging to `uid` in a single transaction.
+    Skin Spot Check screenings and AI chat history are stateless/local-only with no DB tables.
+    """
     try:
         deleted_dose_logs = (
             db.query(DoseLogDB)
-            .filter(DoseLogDB.user_id == current_user.uid)
+            .filter(DoseLogDB.user_id == uid)
             .delete(synchronize_session=False)
         )
         deleted_medications = (
             db.query(MedicationDB)
-            .filter(MedicationDB.user_id == current_user.uid)
+            .filter(MedicationDB.user_id == uid)
             .delete(synchronize_session=False)
         )
         deleted_users = (
             db.query(UserDB)
-            .filter(UserDB.uid == current_user.uid)
+            .filter(UserDB.uid == uid)
             .delete(synchronize_session=False)
         )
         db.commit()
@@ -219,3 +320,21 @@ def delete_user_data(
         "deleted_dose_logs": deleted_dose_logs,
         "deleted_user_profile": deleted_users,
     }
+
+
+@router.delete("/user")
+def delete_user_account(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Permanently delete the authenticated user's account data across all DB tables."""
+    return _cascade_delete_user_records(db, current_user.uid)
+
+
+@router.delete("/user/data")
+def delete_user_data(
+    current_user: AuthenticatedUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Permanently delete all dose logs, medications, and profile data for the authenticated user."""
+    return _cascade_delete_user_records(db, current_user.uid)

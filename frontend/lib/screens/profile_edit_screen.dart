@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -62,6 +63,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
   bool _isLoading = true;
   bool _isRemoteSyncing = false;
   bool _isSaving = false;
+  bool _hasUserEdited = false;
 
   bool get _isDark => Theme.of(context).brightness == Brightness.dark;
 
@@ -115,6 +117,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
   void _applyProfileMap(
     Map<String, dynamic> data, {
     required bool selectNoneWhenEmpty,
+    bool preserveExistingWhenEmpty = false,
   }) {
     final dobStr = data['date_of_birth']?.toString();
     if (dobStr != null && dobStr.isNotEmpty) {
@@ -133,8 +136,37 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     }
 
     final phoneStr = data['phone_number']?.toString();
-    if (phoneStr != null) {
+    if (phoneStr != null && phoneStr.isNotEmpty) {
       _phoneController.text = phoneStr;
+    } else if (phoneStr != null && !preserveExistingWhenEmpty) {
+      _phoneController.text = phoneStr;
+    }
+
+    List<String> parseStringList(dynamic rawList) {
+      if (rawList is List) {
+        return rawList
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty && e.toLowerCase() != 'none')
+            .toList();
+      }
+      if (rawList is String && rawList.trim().isNotEmpty) {
+        final trimmed = rawList.trim();
+        try {
+          final decoded = jsonDecode(trimmed);
+          if (decoded is List) {
+            return decoded
+                .map((e) => e.toString().trim())
+                .where((e) => e.isNotEmpty && e.toLowerCase() != 'none')
+                .toList();
+          }
+        } catch (_) {}
+        return trimmed
+            .split(',')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty && e.toLowerCase() != 'none')
+            .toList();
+      }
+      return const [];
     }
 
     void hydrateMultiSelect(
@@ -142,22 +174,28 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
       List<String> options,
       Set<String> target,
     ) {
-      target.clear();
-      if (rawList is List) {
-        for (final item in rawList) {
-          final label = item.toString().trim();
-          if (label.isEmpty || label.toLowerCase() == 'none') continue;
-          if (!options.any((e) => e.toLowerCase() == label.toLowerCase())) {
-            options.add(label);
-          }
-          final canonical = options.firstWhere(
-            (e) => e.toLowerCase() == label.toLowerCase(),
-            orElse: () => label,
-          );
-          target.add(canonical);
-        }
+      final parsed = parseStringList(rawList);
+      if (parsed.isEmpty &&
+          preserveExistingWhenEmpty &&
+          target.any((e) => e.toLowerCase() != 'none')) {
+        target.remove('None');
+        return;
       }
-      if (target.isEmpty && selectNoneWhenEmpty) {
+
+      target.clear();
+      for (final label in parsed) {
+        if (!options.any((e) => e.toLowerCase() == label.toLowerCase())) {
+          options.add(label);
+        }
+        final canonical = options.firstWhere(
+          (e) => e.toLowerCase() == label.toLowerCase(),
+          orElse: () => label,
+        );
+        target.add(canonical);
+      }
+      if (target.isNotEmpty) {
+        target.remove('None');
+      } else if (selectNoneWhenEmpty) {
         target.add('None');
       }
     }
@@ -190,14 +228,19 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
       if (mounted) setState(() => _isLoading = false);
     }
 
-    // 2. In edit mode, fetch latest record from Neon in parallel and refresh fields.
+    // 2. Fetch latest record from backend in edit mode without wiping local
+    // selections or in-progress user edits.
     if (widget.isEditMode) {
       if (mounted) setState(() => _isRemoteSyncing = true);
       final remote = await SyncService.fetchUserProfile();
       if (mounted) {
         setState(() {
-          if (remote != null) {
-            _applyProfileMap(remote, selectNoneWhenEmpty: true);
+          if (remote != null && !_hasUserEdited) {
+            _applyProfileMap(
+              remote,
+              selectNoneWhenEmpty: true,
+              preserveExistingWhenEmpty: true,
+            );
           }
           _isRemoteSyncing = false;
         });
@@ -352,12 +395,16 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     );
     if (picked != null && mounted) {
       HapticFeedback.selectionClick();
-      setState(() => _dateOfBirth = picked);
+      setState(() {
+        _hasUserEdited = true;
+        _dateOfBirth = picked;
+      });
     }
   }
 
   void _toggleMultiSelect(Set<String> targetSet, String value) {
     setState(() {
+      _hasUserEdited = true;
       if (value == 'None') {
         if (targetSet.contains('None')) {
           targetSet.remove('None');
@@ -395,6 +442,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     if (added != null && added.isNotEmpty) {
       HapticFeedback.selectionClick();
       setState(() {
+        _hasUserEdited = true;
         final isNew =
             !options.any((e) => e.toLowerCase() == added.toLowerCase());
         if (isNew) {
@@ -782,7 +830,10 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                                   behavior: HitTestBehavior.opaque,
                                   onTap: () {
                                     HapticFeedback.selectionClick();
-                                    setState(() => _biologicalSex = sex);
+                                    setState(() {
+                                      _hasUserEdited = true;
+                                      _biologicalSex = sex;
+                                    });
                                   },
                                   child: Center(
                                     child: AnimatedDefaultTextStyle(
@@ -831,6 +882,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                                     pressedScale: 0.93,
                                     onTap: () {
                                       setState(() {
+                                        _hasUserEdited = true;
                                         _bloodGroup = selected ? null : group;
                                       });
                                     },
@@ -889,6 +941,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                 const SizedBox(height: 8),
                 TextField(
                   controller: _phoneController,
+                  onChanged: (_) => _hasUserEdited = true,
                   keyboardType: TextInputType.phone,
                   inputFormatters: [
                     FilteringTextInputFormatter.digitsOnly,

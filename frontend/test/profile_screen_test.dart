@@ -1,10 +1,11 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend/main.dart' show themeNotifier;
 import 'package:frontend/screens/history_screen.dart';
+import 'package:frontend/screens/login_screen.dart';
 import 'package:frontend/screens/prescription_history_screen.dart';
 import 'package:frontend/screens/profile_edit_screen.dart';
 import 'package:frontend/core/user_storage.dart';
@@ -463,6 +464,99 @@ void main() {
     final histScaffold = tester.widget<Scaffold>(find.byType(Scaffold));
     expect(histScaffold.backgroundColor, const Color(0xFF121215));
     expect(find.text('High Risk'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Delete Account dialog validates password, surfaces re-auth errors, deletes cleanly, and preserves theme pref',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'is_dark_mode': true,
+      UserStorage.key('saved_medications', uid: 'del_uid'): '[{"id":"m1"}]',
+      UserStorage.key('saved_medications', uid: 'other_uid'): '[{"id":"m2"}]',
+    });
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('dexterous.com/flutter/local_notifications'),
+      (call) async => null,
+    );
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        null,
+      );
+    });
+
+    await SyncService.clearLocalAccountDataForDeletion('del_uid');
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('is_dark_mode'), isTrue);
+    expect(
+      prefs.getString(UserStorage.key('saved_medications', uid: 'del_uid')),
+      isNull,
+    );
+    expect(
+      prefs.getString(UserStorage.key('saved_medications', uid: 'other_uid')),
+      isNotNull,
+    );
+
+    final receivedPasswords = <String?>[];
+    bool shouldFailReauth = true;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.light(),
+        darkTheme: ThemeData.dark(),
+        themeMode: ThemeMode.dark,
+        home: ProfileScreen(
+          displayNameOverride: 'Arijeet',
+          emailOverride: 'a@example.com',
+          isGoogleAccountOverride: false,
+          onDeleteAccountOverride: (pwd) async {
+            receivedPasswords.add(pwd);
+            if (shouldFailReauth) {
+              return 'Incorrect password. Please try again.';
+            }
+            return null;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Placed below Sign Out
+    await tester.ensureVisible(find.text('Delete Account'));
+    final signOutY = tester.getCenter(find.text('Sign Out')).dy;
+    final deleteAccountY = tester.getCenter(find.text('Delete Account')).dy;
+    expect(deleteAccountY, greaterThan(signOutY));
+
+    await tester.tap(find.text('Delete Account'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Account?'), findsOneWidget);
+    expect(find.text('Delete permanently'), findsOneWidget);
+
+    // Empty password fails inline without calling delete callback
+    await tester.tap(find.text('Delete permanently'));
+    await tester.pump();
+    expect(find.text('Please enter your current password.'), findsOneWidget);
+    expect(receivedPasswords, isEmpty);
+
+    // Wrong password displays inline error and stays open
+    await tester.enterText(find.byType(TextField), 'wrong123');
+    await tester.tap(find.text('Delete permanently'));
+    await tester.pumpAndSettle();
+    expect(find.text('Incorrect password. Please try again.'), findsOneWidget);
+    expect(receivedPasswords, ['wrong123']);
+
+    // Correct password succeeds -> navigates to LoginScreen + toast
+    shouldFailReauth = false;
+    await tester.enterText(find.byType(TextField), 'secret123');
+    await tester.tap(find.text('Delete permanently'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.text('Your account has been deleted.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
