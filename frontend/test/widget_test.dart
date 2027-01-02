@@ -19,7 +19,7 @@ void main() {
 
     expect(find.text('Welcome back'), findsOneWidget);
     expect(find.text('Scan Prescriptions in Seconds'), findsOneWidget);
-    expect(find.text('Continue with Google'), findsOneWidget);
+    expect(find.byTooltip('Continue with Google'), findsOneWidget);
     expect(
       find.text('For informational support only — not a medical diagnosis.'),
       findsOneWidget,

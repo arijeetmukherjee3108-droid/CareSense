@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'core/theme.dart';
+import 'core/user_storage.dart';
 import 'screens/splash_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -23,14 +24,18 @@ void main() async {
   await NotificationService().init();
   await ApiConstants.init();
   final prefs = await SharedPreferences.getInstance();
-  final isDarkMode = prefs.getBool('is_dark_mode') ?? false;
+  final isLoggedIn = prefs.getBool('is_logged_in') ?? false;
+  final isDarkMode = isLoggedIn
+      ? (prefs.getBool(UserStorage.key('is_dark_mode')) ??
+          prefs.getBool('is_dark_mode') ??
+          false)
+      : (prefs.getBool('is_dark_mode') ?? false);
   themeNotifier.value = isDarkMode ? ThemeMode.dark : ThemeMode.light;
   SystemChrome.setSystemUIOverlayStyle(
     _systemOverlayStyleForBrightness(
       isDarkMode ? Brightness.dark : Brightness.light,
     ),
   );
-  final isLoggedIn = prefs.getBool('is_logged_in') ?? false;
   final isOnboarded = await SyncService.isProfileCompletedLocally();
   SyncService.startAutoSync();
   if (isLoggedIn) {

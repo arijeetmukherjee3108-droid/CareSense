@@ -156,6 +156,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     themeNotifier.value = value ? ThemeMode.dark : ThemeMode.light;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('is_dark_mode', value);
+    await prefs.setBool(UserStorage.key('is_dark_mode'), value);
   }
 
   void _onSyncCompleted() {
@@ -248,7 +249,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final profile = await SyncService.loadLocalProfile();
     final savedReminders =
         prefs.getBool(NotificationService.remindersEnabledKey);
-    final savedDark = prefs.getBool('is_dark_mode');
+    final savedDark = prefs.getBool(UserStorage.key('is_dark_mode'));
 
     if (!mounted) return;
     setState(() {
